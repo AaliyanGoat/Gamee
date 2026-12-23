@@ -1,0 +1,22 @@
+# Made again by Unreal and Visual Studio
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+.vs/
+*.sln
+*.slnx
+*.VC.db
+# Personal
+Content/Developers/
+Content/Collections/
+.claude/
+# Tool output
+*.log
+__pycache__/
+# Epic's vehicle template: not ours to share, and the game does not use it
+Content/Input/
+Content/VehicleTemplate/
+Content/Vehicles/
+Content/__ExternalActors__/VehicleTemplate/
+Content/__ExternalObjects__/VehicleTemplate/
