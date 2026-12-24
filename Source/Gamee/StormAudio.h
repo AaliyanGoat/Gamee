@@ -29,7 +29,7 @@ private:
 	UPROPERTY() TArray<TObjectPtr<UAudioComponent>> Loops;
 	UPROPERTY() TArray<TObjectPtr<UAudioComponent>> TruckLoops;
 	UPROPERTY() TObjectPtr<class USoundAttenuation> Near;
-	float Revs = 0.5f, Volumes[6] = {};
+	float Revs = 0.5f, Volumes[7] = {};
 
 	USoundWave* Wave(const TCHAR* Name);
 	UAudioComponent* Loop(const TCHAR* Name, bool bInWorld);

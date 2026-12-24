@@ -15,6 +15,7 @@
 #include "Rendering/SlateRenderer.h"
 #include "Styling/CoreStyle.h"
 #include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
@@ -33,6 +34,7 @@ AStormGameMode::AStormGameMode()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.TickGroup = TG_PrePhysics;
+	PrimaryActorTick.bTickEvenWhenPaused = true;
 	DefaultPawnClass = ASidecarBike::StaticClass();
 	HUDClass = AStormHUD::StaticClass();
 	PlayerControllerClass = APlayerController::StaticClass();
@@ -49,6 +51,19 @@ void AStormGameMode::StartPlay()
 	bRecord = FParse::Param(FCommandLine::Get(), TEXT("StormRecord"));
 	if (bRecord) FApp::SetUnfocusedVolumeMultiplier(1.f); // test runs have no focused window
 	Audio = GetWorld()->SpawnActor<AStormAudio>();
+	bMenuTest = FParse::Param(FCommandLine::Get(), TEXT("StormMenu"));
+	FParse::Value(FCommandLine::Get(), TEXT("StormDelivery="), Delivery); // counted from 1
+	Delivery = FMath::Clamp(Delivery - 1, 0, FDelivery::All().Num() - 1);
+	// Tests never touch the player's own progress.
+	SaveSlot = bAuto || bMenuTest ? TEXT("StormRunTest") : TEXT("StormRun");
+	if (bAuto || bMenuTest) UGameplayStatics::DeleteGameInSlot(SaveSlot, 0);
+	Save = UStormSave::LoadFrom(SaveSlot);
+	SetDrawScale();
+	if (FParse::Param(FCommandLine::Get(), TEXT("StormSport"))) { Save->Bike = 1; Save->Owned[(int32)ELook::Bike] |= 2; }
+	// Tests can ride with every upgrade at a level.
+	int32 Fitted = 0;
+	if (bAuto && FParse::Value(FCommandLine::Get(), TEXT("StormUpgrades="), Fitted)) for (int32& L : Save->Levels) L = FMath::Clamp(Fitted, 0, FGarage::MaxLevel);
+	ApplyVolume();
 }
 
 void AStormGameMode::Sound(const TCHAR* Name, float Volume, float Pitch)
@@ -60,25 +75,62 @@ void AStormGameMode::Sound(const TCHAR* Name, float Volume, float Pitch)
 void AStormGameMode::Restart()
 {
 	State = ERunState::Ready;
-	Front = FrontSeconds;
-	SecondWall = SecondWallSeconds;
+	Front = World->Job().Front;
+	SecondWall = World->Job().SecondWall;
 	Glass = 100.f;
 	RunTime = S = Lat = StormAlpha = HitCooldown = StuckTime = StateTime = 0.f;
 	Score = 0;
 	SafeS = 1200.f;
 	if (bAuto) { float From = 0.f; if (FParse::Value(FCommandLine::Get(), TEXT("StormFrom="), From)) SafeS = From * 100.f; }
+	LastHook = -99.f;
+	Boost = 0.5f; // enough for a flying start
+	DriftTime = Slipstream = ComboLeft = HornWait = 0.f;
+	NextSign = Wrecks = 0;
+	WreckTime = SmokeWait = ScrapeWait = 0.f;
+	WarnAge = ZoneAge = 99.f;
+	Warning.Empty();
+	LastZone = EZone::Dam;
+	Bike->Repair(100.f);
+	Combo = Dropped = Missed = 0;
+	Perfects = Tricks = Ducks = Dodges = Nears = BestCombo = GoalsMet = GoalsPaid = TrickPoints = TrickCount = Resets = 0;
+	DriftSum = AirClock = 0.f;
+	GoalAge = 99.f;
+	NextStrike = FParse::Param(FCommandLine::Get(), TEXT("StormBolts")) ? 1.f : 8.f;
+	World->StrikeIn = -1.f;
+	bWantTrick = bTrickWas = bTrickFull = Bike->bTuck = false;
+	TrickName.Empty();
+	Pressure = 100.f;
+	Grace = 6.f;
+	WallS = SafeS - World->Job().WallBack;
+	RivalS = SafeS + 700.f;
+	RivalLat = -160.f;
+	RivalSpeed = RivalLean = 0.f;
+	bRivalAhead = true;
+	SetFocus(false);
+	World->ShowRival(RivalS, RivalLat, 0.f, 0.f, 0.f);
+	bWantBoost = false;
 	PipeStart = -1.f;
-	bSecondWall = bAtBeacon = bBoomDone = false;
+	bSecondWall = bAtBeacon = false;
+	BoomsDone = Stars = 0;
+	bNewBest = false;
+	Pay = FPay();
 	Popup.Empty();
+	FitBike();
 	Bike->PlaceAt(World, SafeS);
-	S = SafeS;
+	S = LastS = SafeS;
 	World->SetStorm(0.f, 0.f);
 }
 
 void AStormGameMode::Award(const FString& Name, int32 Points)
 {
-	Score += Points;
-	Popup = FString::Printf(TEXT("%s  +%d"), *Name, Points);
+	// Keep the tricks coming and each is worth more.
+	Combo = ComboLeft > 0.f ? FMath::Min(Combo + 1, 5) : 1;
+	ComboLeft = 2.8f;
+	BestCombo = FMath::Max(BestCombo, Combo);
+	Score += Points * Combo;
+	Boost = FMath::Min(1.f, Boost + Points / 900.f);
+	Popup = Combo > 1 ? FString::Printf(TEXT("%s  +%d  x%d"), *Name, Points, Combo) : FString::Printf(TEXT("%s  +%d"), *Name, Points);
+	bPopupBad = false;
 	PopupAge = 0.f;
 	Sound(TEXT("S_Whoosh"), 1.0f, FMath::FRandRange(0.9f, 1.15f));
 	if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM stunt: %s"), *Popup);
@@ -87,12 +139,17 @@ void AStormGameMode::Award(const FString& Name, int32 Points)
 void AStormGameMode::Damage(float Amount)
 {
 	if (State != ERunState::Riding || Amount < 0.5f) return;
+	Amount *= World->Job().Fragile * Bike->Spec().Shake * FGarage::Breakage(Save->Level(EPart::Padding));
 	Glass = FMath::Max(0.f, Glass - Amount);
-	Popup = FString::Printf(TEXT("GLASS  -%d"), FMath::RoundToInt(Amount));
+	Pressure = FMath::Max(1.f, Pressure - Amount);
+	Combo = 0;
+	ComboLeft = 0.f;
+	Popup = FString::Printf(TEXT("%s  -%d"), World->Job().Cargo, FMath::RoundToInt(Amount));
+	bPopupBad = true;
 	PopupAge = 0.f;
 	Sound(TEXT("S_Glass"), FMath::GetMappedRangeValueClamped(FVector2f(1.f, 18.f), FVector2f(0.35f, 1.f), Amount), FMath::FRandRange(0.92f, 1.08f));
 	if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM damage: -%.1f at %.0f m, glass %.0f"), Amount, S / 100.f, Glass);
-	if (Glass <= 0.f) Finish(ERunState::Lost, TEXT("THE LAMP GLASS IS GONE"));
+	if (Glass <= 0.f) Finish(ERunState::Lost, World->Job().Broken);
 }
 
 void AStormGameMode::Finish(ERunState Result, const FString& Why)
@@ -100,32 +157,92 @@ void AStormGameMode::Finish(ERunState Result, const FString& Why)
 	if (State == ERunState::Won || State == ERunState::Lost) return;
 	State = Result;
 	StateTime = 0.f;
+	SetFocus(false);
 	LossReason = Why;
 	if (Result == ERunState::Won)
 	{
 		World->LightBeacon();
 		Sound(TEXT("S_Beacon"));
+		// Settle the bonuses before the prizes for arriving go into the score.
+		for (int32 i = 0; i < World->Job().Goals.Num(); ++i) if (GoalMet(World->Job().Goals[i])) GoalsMet |= 1 << i;
+		FBestRide& Done = Save->Best[Delivery];
+		GoalsPaid = GoalsMet & ~Done.Goals;
+		Done.Goals |= GoalsMet;
+		const int32 Stunts = Score, Before = Save->Best[Delivery].Stars;
 		Score += FMath::RoundToInt(Glass) * 10;
+		Stars = World->Job().StarsFor(RunTime, Glass, Bike->Spec().TargetScale);
+		Score += Stars * 250;
+		bNewBest = Save->Record(Delivery, Stars, RunTime, Glass, Score);
+		FPay P = FPay::ForWin(Delivery, Glass, Stunts, Stars, Before);
+		P.Bonus = FPay::PerGoal * FMath::CountBits(GoalsPaid);
+		PayOut(P);
 	}
-	else Sound(TEXT("S_Lost"));
+	else { PayOut(FPay::ForLoss(S / World->BeaconS())); Sound(TEXT("S_Lost")); }
 }
 
 void AStormGameMode::Recover(bool bPenalty)
 {
 	++Recoveries;
+	++Resets;
 	StuckTime = 0.f;
 	PipeStart = -1.f;
 	Bike->PlaceAt(World, SafeS);
-	S = SafeS;
+	S = LastS = SafeS;
+	TrickPoints = TrickCount = 0;
+	TrickName.Empty();
+	AirClock = 0.f;
+	// Put back on the road, but not into the mouth of the storm wall.
+	WallS = FMath::Min(WallS, SafeS - 7000.f);
 	HitCooldown = 1.f;
+	Grace = 5.f;
 	if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM recover at %.0f m"), SafeS / 100.f);
 	if (bPenalty) Damage(10.f);
+}
+
+void AStormGameMode::UpdateBike(float Dt)
+{
+	ScrapeWait = FMath::Max(0.f, ScrapeWait - Dt);
+	WarnAge += Dt;
+	ZoneAge += Dt;
+	const float Bad = Bike->Ruin();
+	SmokeWait -= Dt;
+	if (Bad > 0.35f && SmokeWait <= 0.f) { SmokeWait = FMath::Lerp(0.22f, 0.07f, Bad); World->Smoke(Bike->EngineAt(), Bike->GetVelocity() * 0.25f, FMath::Clamp(Bad * 1.3f - 0.4f, 0.f, 1.f)); }
+	for (const TPair<FVector, EPiece>& N : World->Noise)
+	{
+		const bool bTrain = N.Value == EPiece::Train, bFell = N.Value == EPiece::Wreck;
+		if (Audio) Audio->PlayAt(bFell ? TEXT("S_Crash") : bTrain || N.Value == EPiece::PullOut ? TEXT("S_Horn") : TEXT("S_Rattle"), N.Key, bFell ? 1.3f : 1.1f, bFell ? 0.55f : bTrain ? 0.55f : 0.8f);
+	}
+	if (State != ERunState::Riding) return;
+	if (const EZone Z = World->ZoneAt(S); Z != LastZone) { LastZone = Z; ZoneAge = 0.f; }
+	while (World->Signs.IsValidIndex(NextSign) && World->Signs[NextSign].Key < S) ++NextSign;
+	if (World->Signs.IsValidIndex(NextSign) && World->Signs[NextSign].Key - S < FMath::Max(Bike->ForwardCms() * 4.f, 6500.f)) { Warning = AStormWorld::PieceWarning(World->Signs[NextSign].Value); WarnAge = 0.f; }
+	{ FVector P, T, R; World->Sample(S, P, T, R); Bike->RoadDir = T.GetSafeNormal2D(); }
+	if (WreckTime > 0.f)
+	{
+		WreckTime -= Dt;
+		if (WreckTime <= 0.f)
+		{
+			Bike->Condition = 45.f;
+			Recover(false);
+			Damage(12.f);
+		}
+	}
+	else if (Bike->Condition <= 0.f)
+	{
+		++Wrecks;
+		WreckTime = 1.9f;
+		Bike->Wreck();
+		World->Crash(Bike->GetActorLocation(), Bike->GetVelocity(), 1.f);
+		Popup = TEXT("THE BIKE IS WRECKED"); bPopupBad = true; PopupAge = 0.f;
+		if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM wrecked at %.0f m"), S / 100.f);
+	}
 }
 
 void AStormGameMode::ReadInput()
 {
 	APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	if (!PC || bAuto) return;
+	if (IsMenu() || LoadNext != INDEX_NONE) { Bike->SetControls(0.f, Bike->ForwardCms() > 60.f ? 1.f : 0.f, 0.f, true); return; }
 	auto Down = [PC](const FKey& A, const FKey& B) { return PC->IsInputKeyDown(A) || PC->IsInputKeyDown(B) ? 1.f : 0.f; };
 	const float Throttle = FMath::Max(Down(EKeys::W, EKeys::Up), PC->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis));
 	const float Brake = FMath::Max(Down(EKeys::S, EKeys::Down), PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis));
@@ -133,15 +250,364 @@ void AStormGameMode::ReadInput()
 	if (FMath::Abs(Stick) < 0.15f) Stick = 0.f;
 	const float Steer = Down(EKeys::D, EKeys::Right) - Down(EKeys::A, EKeys::Left) + Stick;
 	const bool bOver = State == ERunState::Won || State == ERunState::Lost;
-	if (State == ERunState::Ready && Throttle > 0.1f) State = ERunState::Riding;
+	if (State == ERunState::Ready && Throttle > 0.1f) SetOff();
 	if (bOver) Bike->SetControls(0.f, Bike->ForwardCms() > 60.f ? 1.f : 0.f, 0.f, true);
-	else Bike->SetControls(Throttle, Brake, Steer, Down(EKeys::SpaceBar, EKeys::Gamepad_FaceButton_Right) > 0.f);
+	else
+	{
+		// On the ground this key slides the back wheel; in the air it starts a trick, and the way you lean picks which.
+		bWantTrick = Down(EKeys::SpaceBar, EKeys::Gamepad_FaceButton_Right) > 0.f;
+		WantSide = Steer;
+		bWantFlip = Brake > 0.3f;
+		Bike->SetControls(Throttle, Brake, Bike->Trick == ETrick::None ? Steer : 0.f, bWantTrick);
+	}
+	Bike->bTuck = !bOver && Down(EKeys::C, EKeys::Gamepad_RightThumbstick) > 0.f;
 
+	bWantBoost = Down(EKeys::LeftShift, EKeys::Gamepad_RightShoulder) > 0.f;
+	bWantFocus = Down(EKeys::LeftControl, EKeys::Gamepad_LeftShoulder) > 0.f;
+	if (PC->WasInputKeyJustPressed(EKeys::H) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left)) SoundHorn();
 	if (bAtBeacon && (PC->WasInputKeyJustPressed(EKeys::E) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom))) Finish(ERunState::Won);
 	if (PC->WasInputKeyJustPressed(EKeys::R) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top))
 	{
-		if (bOver) { World->ResetRun(); Restart(); }
+		if (bOver) StartDelivery(Delivery);
 		else if (State == ERunState::Riding) Recover(true);
+	}
+}
+
+void AStormGameMode::SetOff()
+{
+	const float At = Needle();
+	State = ERunState::Riding;
+	if (At < NeedleFrom || At > NeedleTo) return;
+	++Perfects;
+	Award(TEXT("PERFECT START"), 200);
+	Boost = 1.f;
+	Bike->Shove(1300.f);
+	Sound(TEXT("S_Boost"), 1.f, 0.85f);
+}
+
+float AStormGameMode::GoalNow(const FGoal& X) const
+{
+	switch (X.Kind)
+	{
+	case EGoal::Perfect: return Perfects;
+	case EGoal::Tricks: return Tricks;
+	case EGoal::Ducks: return Ducks;
+	case EGoal::Dodges: return Dodges;
+	case EGoal::Near: return Nears;
+	case EGoal::Drift: return DriftSum;
+	case EGoal::Combo: return BestCombo;
+	case EGoal::Score: return Score;
+	case EGoal::Cargo: return Glass;
+	default: return Resets + Wrecks == 0 ? 1.f : 0.f;
+	}
+}
+
+void AStormGameMode::UpdateTricks(float Dt)
+{
+	const bool bPress = bWantTrick && !bTrickWas;
+	bTrickWas = bWantTrick;
+	AirClock = Bike->IsAirborne() ? AirClock + Dt : 0.f;
+	if (AirClock <= 0.f || State != ERunState::Riding) { if (!Bike->IsAirborne()) Bike->Trick = ETrick::None; Bike->TrickPose = 0.f; return; }
+	if (Bike->Trick == ETrick::None)
+	{
+		// Pressed in the air, not held over from a slide.
+		if (!bPress || Bike->IsTipped()) return;
+		Bike->Trick = bWantFlip ? ETrick::Flip : WantSide < -0.4f ? ETrick::WhipLeft : WantSide > 0.4f ? ETrick::WhipRight : ETrick::Superman;
+		Bike->TrickPose = 0.f;
+		bTrickFull = false;
+		Sound(TEXT("S_Whoosh"), 0.7f, 0.8f);
+	}
+	const bool bFlip = Bike->Trick == ETrick::Flip;
+	if (bFlip) Bike->TrickPose += Dt / 0.72f;
+	else Bike->TrickPose = FMath::Clamp(Bike->TrickPose + (bWantTrick ? 4.8f : -5.5f) * Dt, 0.f, 1.f);
+	if (Bike->TrickPose >= 1.f && !bTrickFull)
+	{
+		bTrickFull = true;
+		TrickPoints += bFlip ? 450 : 200;
+		++TrickCount;
+		TrickName += (TrickName.IsEmpty() ? TEXT("") : TEXT(" + ")) + FString(bFlip ? TEXT("BACKFLIP") : Bike->Trick == ETrick::Superman ? TEXT("SUPERMAN") : TEXT("WHIP"));
+	}
+	// Holding it out is worth more, and leaves less time to get back on.
+	if (bTrickFull && !bFlip && bWantTrick) TrickPoints += FMath::RoundToInt(400.f * Dt);
+	if (bFlip ? Bike->TrickPose >= 1.f : !bWantTrick && Bike->TrickPose <= 0.f) { Bike->Trick = ETrick::None; Bike->TrickPose = 0.f; }
+}
+
+bool AStormGameMode::LandTrick(float Air)
+{
+	const bool bFlip = Bike->Trick == ETrick::Flip;
+	const bool bBad = Bike->Trick != ETrick::None && (bFlip ? Bike->TrickPose > 0.10f && Bike->TrickPose < 0.86f : Bike->TrickPose > 0.45f);
+	if (bFlip && !bBad && Bike->TrickPose >= 0.86f && !bTrickFull) { TrickPoints += 450; ++TrickCount; TrickName += (TrickName.IsEmpty() ? TEXT("") : TEXT(" + ")) + FString(TEXT("BACKFLIP")); }
+	Bike->Trick = ETrick::None;
+	Bike->TrickPose = 0.f;
+	const int32 Points = TrickPoints + FMath::RoundToInt(Air * 20.f) * 10, Count = TrickCount;
+	const FString Name = TrickName;
+	TrickPoints = TrickCount = 0;
+	TrickName.Empty();
+	if (bBad)
+	{
+		Bike->Knock(0.7f, 0.6f);
+		Bike->Hurt(10.f);
+		World->Crash(Bike->GetActorLocation() - FVector(0, 0, 40.f), Bike->GetVelocity(), 0.5f);
+		Sound(TEXT("S_Crash"), 0.6f, 0.9f);
+		Damage(9.f);
+		if (State == ERunState::Riding) { Popup = TEXT("BAD LANDING"); bPopupBad = true; PopupAge = 0.f; }
+		if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM bad landing at %.0f m"), S / 100.f);
+		return true;
+	}
+	if (Count == 0) return false;
+	Tricks += Count;
+	Award(Name, Points);
+	return true;
+}
+
+void AStormGameMode::UpdateDangers(float Dt)
+{
+	// Beams at head height.
+	for (const float At : World->Lows)
+	{
+		if (LastS >= At || S < At || S - LastS > 3000.f || FMath::Abs(Lat) > World->HalfWidth(At) + 20.f) continue;
+		if (Bike->Tucked > 0.55f) { ++Ducks; Award(TEXT("DUCKED"), 150); continue; }
+		const FVector Head = Bike->GetActorLocation() + FVector(0, 0, 100.f);
+		World->Crash(Head, Bike->GetVelocity(), 0.45f);
+		Sound(TEXT("S_Crash"), 0.7f, 1.15f);
+		Bike->Knock(0.6f, 0.5f);
+		Bike->Hurt(5.f);
+		HitCooldown = 1.f;
+		Damage(9.f);
+		if (State != ERunState::Riding) return;
+		Popup = TEXT("DUCK UNDER THE BEAMS"); bPopupBad = true; PopupAge = 0.f;
+		if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM beam hit at %.0f m"), S / 100.f);
+	}
+	LastS = S;
+
+	for (int32 i = 0; i < World->Job().Goals.Num(); ++i)
+	{
+		const FGoal& X = World->Job().Goals[i];
+		if ((GoalsMet & (1 << i)) || X.Kind >= EGoal::Cargo || !GoalMet(X)) continue;
+		GoalsMet |= 1 << i;
+		GoalSay = X.Say();
+		GoalAge = 0.f;
+		Sound(TEXT("S_Horn"), 0.35f, 2.f);
+		if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM bonus done: %s"), *GoalSay);
+	}
+	GoalAge += Dt;
+
+	// Lightning, once the storm is overhead or it is raining hard.
+	const EZone Zone = World->ZoneAt(S);
+	const bool bOpen = Zone != EZone::Pipe && Zone != EZone::Hall && (StormAlpha > 0.32f || FParse::Param(FCommandLine::Get(), TEXT("StormBolts")) || World->RainNow > 0.6f);
+	if (World->StrikeIn < 0.f && bOpen && Grace <= 0.f)
+	{
+		NextStrike -= Dt;
+		const float Ahead = S + FMath::Max(Bike->ForwardCms(), 900.f) * AStormWorld::StrikeWarn;
+		// Never on top of a barrier, a jump or the beacon: one thing to deal with at a time.
+		bool bFair = NextStrike <= 0.f && !Bike->IsAirborne() && Ahead < World->BeaconS() - 6000.f && World->ZoneAt(Ahead) != EZone::Pipe && World->ZoneAt(Ahead) != EZone::Hall;
+		if (bFair && World->BarrierBetween(S - 1000.f, Ahead + 5000.f)) bFair = false;
+		for (const FJump& J : World->Job().Jumps) if (const float At = World->GetStretches()[J.Stretch].From + J.At; At > S - 3000.f && At < Ahead + 4000.f) bFair = false;
+		for (const FPickup& X : World->Pickups) if (X.Kind == EPickup::Drop && !X.bDone && X.S > S && X.S < Ahead + 4500.f) bFair = false;
+		if (bFair)
+		{
+			const float Room = World->HalfWidth(Ahead) - 60.f, Aim = FMath::Clamp(Lat + FMath::FRandRange(-110.f, 110.f), -Room, Room);
+			// There has to be a clear way round it on at least one side.
+			bool bWay = false;
+			for (const float D : { -1.f, 1.f })
+			{
+				const float Y = Aim + D * (AStormWorld::StrikeReach + 130.f);
+				bWay |= FMath::Abs(Y) < Room && !World->Obstacles.ContainsByPredicate([&](const FObstacle& O) { return FMath::Abs(O.S - Ahead) < 1200.f && FMath::Abs(O.Lat - Y) < O.Radius + 100.f; });
+			}
+			if (!bWay) { NextStrike = 0.4f; return; }
+			NextStrike = FMath::FRandRange(6.f, 10.f) * (World->Job().Wall > 0.f ? 2.2f : 1.f);
+			World->CallStrike(Ahead, Aim);
+			Sound(TEXT("S_Rattle"), 0.6f, 0.6f);
+			if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM lightning called at %.0f m"), Ahead / 100.f);
+		}
+	}
+	if (World->UpdateStrike(Dt))
+	{
+		Sound(TEXT("S_Thunder"));
+		const float Off = FVector2D(World->StrikeS - S, World->StrikeLat - Lat).Size();
+		if (Off < AStormWorld::StrikeReach)
+		{
+			Bike->Knock(0.7f, 0.55f);
+			Bike->Hurt(16.f);
+			Damage(10.f);
+			if (State == ERunState::Riding) { Popup = TEXT("STRUCK BY LIGHTNING"); bPopupBad = true; PopupAge = 0.f; }
+		}
+		// The air is full of it: close by, some goes into the boost.
+		else if (Off < 1100.f) { ++Dodges; Award(TEXT("DODGED LIGHTNING"), 250); }
+		if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM lightning landed %.0f away"), Off);
+	}
+}
+
+void AStormGameMode::UpdateRiding(float Dt)
+{
+	const EZone Zone = World->ZoneAt(S);
+	Bike->GripScale = 1.f - (0.16f * World->RainNow + 0.30f * World->SnowNow) * FGarage::WetLoss(Save->Level(EPart::Tyres));
+	const bool bRiding = State == ERunState::Riding;
+
+	// The wind leans on the rider, hardest in the gusts, and there is no wall to hide behind on the conduit.
+	FVector P, T, R;
+	World->Sample(S, P, T, R);
+	const float Gust = FMath::Max(0.f, World->WindNow - 0.45f) / 0.55f;
+	bGust = bRiding && Gust > 0.35f;
+	GustSide = FMath::Sign(FVector::DotProduct(R, AStormWorld::WindDir()));
+	Bike->WindPush = bRiding && !Bike->IsAirborne() ? R * FMath::Sign(FVector::DotProduct(R, AStormWorld::WindDir())) * Gust * (Zone == EZone::Pipe ? 420.f : 620.f) * FMath::Clamp(Bike->ForwardCms() / 1200.f, 0.f, 1.f) : FVector::ZeroVector;
+	// A hard knock can hook the bike under a truck's tail. Let it drop back rather than be dragged along.
+	bool bHooked = false;
+	float Pull = 0.f;
+	for (const FTruck& K : World->Trucks) if (bRiding && K.S - S > 0.f && K.S - S < 470.f && FMath::Abs(K.Lat - Lat) < 190.f && FMath::Abs(Bike->ForwardCms() - K.Dir * K.Speed) < 220.f) { bHooked = true; Pull = K.Dir * K.Speed; }
+	HookedTime = bHooked ? HookedTime + Dt : 0.f;
+	if (HookedTime > 0.6f)
+	{
+		HookedTime = Boost = 0.f;
+		// Wedged against the same truck again: lift the bike clear instead of knocking it back and forth.
+		const bool bAgain = RunTime - LastHook < 6.f;
+		LastHook = RunTime;
+		HitCooldown = 1.2f;
+		if (bAgain) { UE_LOG(LogTemp, Display, TEXT("STORM lifted clear at %.0f m"), S / 100.f); LastHook = -99.f; Recover(false); return; }
+		Cast<UPrimitiveComponent>(Bike->GetRootComponent())->SetPhysicsLinearVelocity(T * (Pull - 750.f));
+		UE_LOG(LogTemp, Display, TEXT("STORM unhook at %.0f m"), S / 100.f);
+	}
+	if (!bRiding) { Bike->Boost = 0.f; bWantBoost = bWantFocus = false; Slipstream = 0.f; SetFocus(false); return; }
+
+	// Sliding the back end charges the boost.
+	const bool bDrift = !Bike->IsAirborne() && Bike->SlideCms() > 260.f && Bike->ForwardCms() > 900.f;
+	if (bDrift) { DriftTime += Dt; DriftSum += Dt; Boost = FMath::Min(1.f, Boost + 0.30f * Dt); }
+	else { if (DriftTime > 0.7f && HitCooldown <= 0.f) Award(FString::Printf(TEXT("DRIFT %.1f S"), DriftTime), FMath::RoundToInt(DriftTime * 10.f) * 10); DriftTime = 0.f; }
+
+	// So does sitting in the still air behind a truck that is going your way.
+	bool bBehind = false;
+	for (const FTruck& K : World->Trucks) if (K.Dir > 0.f && K.S - S > 480.f && K.S - S < 2000.f && FMath::Abs(K.Lat - Lat) < 150.f && Bike->ForwardCms() > 500.f) bBehind = true;
+	if (World->Job().Rival > 0.f && RivalS - S > 250.f && RivalS - S < 1500.f && FMath::Abs(RivalLat - Lat) < 120.f && Bike->ForwardCms() > 500.f) bBehind = true;
+	if (bBehind)
+	{
+		const float Was = Slipstream;
+		Slipstream += Dt;
+		Boost = FMath::Min(1.f, Boost + 0.35f * Dt);
+		if (Was < 0.5f && Slipstream >= 0.5f) Award(TEXT("SLIPSTREAM"), 100);
+	}
+	else Slipstream = 0.f;
+
+	const float Drain = FGarage::BoostDrain(Save->Level(EPart::Tank));
+	const bool bGo = bWantBoost && (Bike->Boost > 0.f ? Boost > 0.f : Boost > 0.2f);
+	if (bGo && Bike->Boost <= 0.f) { ++Boosts; Sound(TEXT("S_Boost"), 0.9f); }
+	Bike->Boost = bGo ? 1.f : 0.f;
+	if (bGo) Boost = FMath::Max(0.f, Boost - 0.38f * Drain * Dt);
+
+	// Concentration: the world slows, the boost drains instead. Costs are in real seconds.
+	const float Slow = bFocus ? 0.5f : 1.f;
+	const bool bThink = bWantFocus && !bGo && Boost > (bFocus ? 0.f : 0.12f);
+	if (bThink) Boost = FMath::Max(0.f, Boost - 0.26f * Drain * Dt / Slow);
+	SetFocus(bThink);
+}
+
+void AStormGameMode::SetFocus(bool bOn)
+{
+	if (bOn == bFocus) return;
+	bFocus = bOn;
+	if (bOn) { ++Focuses; Sound(TEXT("S_Whoosh"), 0.8f, 0.55f); }
+	UGameplayStatics::SetGlobalTimeDilation(this, bOn ? 0.5f : 1.f);
+}
+
+void AStormGameMode::SoundHorn()
+{
+	if (HornWait > 0.f || State != ERunState::Riding) return;
+	HornWait = 2.2f;
+	World->HornTime = 1.3f;
+	++Horns;
+	Sound(TEXT("S_Horn"), 0.7f, 1.45f);
+}
+
+void AStormGameMode::UpdateMission(float Dt)
+{
+	const FDelivery& Job = World->Job();
+	const float Quick = 1.f / Bike->Spec().TargetScale;
+	Grace = FMath::Max(0.f, Grace - Dt);
+	HornWait = FMath::Max(0.f, HornWait - Dt);
+	ComboLeft = FMath::Max(0.f, ComboLeft - Dt);
+	if (ComboLeft <= 0.f) Combo = 0;
+
+	for (FPickup& X : World->Pickups)
+	{
+		if (X.bDone || X.S > S + 140.f) continue;
+		const float Off = FMath::Abs(X.Lat - Lat);
+		if (X.Kind == EPickup::Drop)
+		{
+			if (X.S > S) continue;
+			const bool bGot = Off < 175.f;
+			World->Take(X, bGot);
+			if (bGot) { ++Dropped; Award(FString::Printf(TEXT("HANDED OVER %d / %d"), Dropped, Job.Drops - Job.DropsSpare), 200); }
+			else
+			{
+				++Missed;
+				Popup = TEXT("GATE MISSED"); bPopupBad = true; PopupAge = 0.f;
+				if (Missed > Job.DropsSpare) { Finish(ERunState::Lost, TEXT("TOO MANY GATES MISSED")); return; }
+			}
+			if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM gate %s at %.0f m, off by %.0f"), bGot ? TEXT("made") : TEXT("missed"), S / 100.f, Off);
+			continue;
+		}
+		if (S - X.S > 200.f || Off > 125.f) continue;
+		World->Take(X, true);
+		++Taken;
+		bPopupBad = false;
+		PopupAge = 0.f;
+		if (X.Kind == EPickup::Repair) Bike->Repair(35.f);
+		if (X.Kind == EPickup::Boost) { Boost = FMath::Min(1.f, Boost + 0.5f); Popup = TEXT("BOOST CAN"); Sound(TEXT("S_Boost"), 0.5f, 1.4f); }
+		else { Glass = FMath::Min(100.f, Glass + 12.f); Popup = FString::Printf(TEXT("%s AND BIKE REPAIRED"), Job.Cargo); Sound(TEXT("S_Rattle"), 0.8f, 1.3f); }
+	}
+
+	if (Job.Rival > 0.f)
+	{
+		// The rival rides to win but is only human: a little quicker when behind, a little slower when far ahead.
+		const float Pace = Job.Rival * Quick * FMath::Clamp(1.f - (RivalS - S) / 45000.f, 0.82f, 1.08f);
+		RivalSpeed = FMath::FInterpConstantTo(RivalSpeed, Pace, Dt, 900.f);
+		RivalS = FMath::Min(RivalS + RivalSpeed * Dt, World->BeaconS());
+		float Best = RivalLat, Least = TNumericLimits<float>::Max();
+		const float Room = FMath::Min(World->HalfWidth(RivalS), World->HalfWidth(RivalS + 2500.f)) - 110.f;
+		for (float L = -Room; L <= Room; L += Room / 9.f)
+		{
+			float Cost = FMath::Abs(L - RivalLat) * 0.6f + FMath::Abs(L) * 0.15f;
+			auto Avoid = [&](float OS, float OL, float V, float Radius)
+			{
+				const float D = OS - RivalS, Meet = D * RivalSpeed / FMath::Max(RivalSpeed - V, 200.f);
+				if (D < -350.f || Meet > 4200.f || FMath::Abs(OL - L) > Radius + 75.f) return;
+				Cost += 900.f * (1.2f - FMath::Max(Meet, 0.f) / 4200.f);
+			};
+			for (const FObstacle& O : World->Obstacles) Avoid(O.S, O.Lat, O.V, O.Radius);
+			Avoid(S, Lat, Bike->ForwardCms(), 90.f);
+			if (Cost < Least) { Least = Cost; Best = L; }
+		}
+		const float Shift = FMath::Clamp((Best - RivalLat) * 2.2f, -520.f, 520.f);
+		RivalLat += Shift * Dt;
+		RivalLean = FMath::FInterpTo(RivalLean, Shift * 0.055f, Dt, 6.f);
+		World->ShowRival(RivalS, RivalLat, RivalSpeed, RivalLean, Dt);
+		const bool bAheadNow = RivalS > S + (bRivalAhead ? -150.f : 150.f);
+		if (bAheadNow != bRivalAhead)
+		{
+			bRivalAhead = bAheadNow;
+			if (!bAheadNow) Award(TEXT("OVERTAKE"), 300);
+			else { Popup = TEXT("THE RIVAL IS PAST YOU"); bPopupBad = true; PopupAge = 0.f; }
+		}
+		if (RivalS >= World->BeaconS() - 400.f && !bAtBeacon) { Finish(ERunState::Lost, TEXT("THE RIVAL GOT THERE FIRST")); return; }
+	}
+
+	if (Job.Wall > 0.f)
+	{
+		if (RunTime > 4.f) WallS += Job.Wall * Quick * Dt;
+		// It never falls so far back that the rider can forget it.
+		WallS = FMath::Max(WallS, S - 16000.f);
+		if (WallS > S && !bAtBeacon)
+		{
+			Glass = FMath::Max(0.f, Glass - 9.f * Dt);
+			if (Glass <= 0.f) { Finish(ERunState::Lost, TEXT("THE STORM WALL CAUGHT YOU")); return; }
+		}
+	}
+
+	if (Job.KeepKmh > 0.f && S < World->BeaconS() - 9000.f)
+	{
+		const bool bSlow = Bike->SpeedKmh() < Job.KeepKmh * Quick;
+		if (!bSlow) Pressure = FMath::Min(100.f, Pressure + 7.f * Dt);
+		else if (Grace <= 0.f) Pressure -= 15.f * Dt;
+		if (Pressure <= 0.f) Finish(ERunState::Lost, TEXT("THE LAMP HAS GONE OUT"));
 	}
 }
 
@@ -155,19 +621,19 @@ void AStormGameMode::CheckStunts()
 			if (O.bScored || FMath::Abs(O.S - S) > 160.f) continue;
 			const float Gap = FMath::Abs(O.Lat - Lat) - O.Radius - 62.f;
 			O.bScored = true;
-			if (Gap < 130.f && HitCooldown <= 0.f) Award(O.bBig ? TEXT("CLOSE PASS") : TEXT("NEAR MISS"), O.bBig ? 150 : 120);
+			if (Gap < 130.f && HitCooldown <= 0.f && ++Nears) Award(O.bBig ? TEXT("CLOSE PASS") : TEXT("NEAR MISS"), O.bBig ? 150 : 120);
 		}
 		for (FWalker& W : World->Walkers)
 		{
 			if (W.bScored || FMath::Abs(W.S - S) > 90.f || FMath::Abs(W.Lat - Lat) > 190.f) continue;
 			W.bScored = true;
 			// The streets are full: a knot of people counts once.
-			if (PopupAge > 1.2f) Award(TEXT("NEAR MISS"), 120);
+			if (PopupAge > 1.2f) { ++Nears; Award(TEXT("NEAR MISS"), 120); }
 		}
 	}
-	if (!bBoomDone && S > World->BoomS)
+	if (World->Booms.IsValidIndex(BoomsDone) && S > World->Booms[BoomsDone])
 	{
-		bBoomDone = true;
+		++BoomsDone;
 		if (Kmh > 40.f) Award(TEXT("UNDER THE BOOM"), 200);
 	}
 	if (World->ZoneAt(S) == EZone::Pipe)
@@ -193,13 +659,25 @@ void AStormGameMode::Tick(float Dt)
 			++Jumps;
 			Sound(TEXT("S_Land"), FMath::Clamp(Fall / 700.f, 0.25f, 1.f));
 			if (Fall > 250.f) Sound(TEXT("S_Rattle"), 0.7f);
-			if (Air > 0.7f) Award(FString::Printf(TEXT("AIR %.1f S"), Air), FMath::RoundToInt(Air * 20.f) * 10);
-			if (Fall > 650.f) Damage((Fall - 650.f) * 0.022f);
+			if (bAuto && Air > 0.35f) UE_LOG(LogTemp, Display, TEXT("STORM landed at %.0f m after %.2f s, fall %.0f, trick %d"), S / 100.f, Air, Fall, TrickCount);
+			const bool bTrick = LandTrick(Air);
+			if (!bTrick && Air > 0.7f) Award(FString::Printf(TEXT("AIR %.1f S"), Air), FMath::RoundToInt(Air * 20.f) * 10);
+			// A trick landed clean takes the sting out of the drop.
+			if (Fall > 650.f && !bTrick) Damage((Fall - 650.f) * 0.022f);
 			HitCooldown = FMath::Max(HitCooldown, 0.25f);
 		};
-		Bike->OnImpact = [this](float DeltaV)
+		Bike->OnScrape = [this](const FVector& At)
 		{
-			if (DeltaV < 260.f || HitCooldown > 0.f) return;
+			if (State != ERunState::Riding || ScrapeWait > 0.f) return;
+			ScrapeWait = 0.05f;
+			World->Crash(At, Bike->GetVelocity(), 0.08f);
+			Bike->Hurt(0.12f * FGarage::Breakage(Save->Level(EPart::Padding)));
+		};
+		Bike->OnImpact = [this](float DeltaV, const FVector& At)
+		{
+			World->Crash(At, Bike->GetVelocity(), FMath::Clamp((DeltaV - 200.f) / 1600.f, 0.12f, 1.f));
+			if (State == ERunState::Riding && WreckTime <= 0.f) Bike->Hurt(FMath::Clamp((DeltaV - 220.f) * 0.020f, 1.f, 55.f) * FGarage::Breakage(Save->Level(EPart::Padding)));
+			if (HitCooldown > 0.f) return;
 			HitCooldown = 0.6f;
 			if (bAuto)
 			{
@@ -210,15 +688,21 @@ void AStormGameMode::Tick(float Dt)
 			Sound(TEXT("S_Crash"), FMath::Clamp(DeltaV / 1000.f, 0.35f, 1.f), FMath::FRandRange(0.9f, 1.1f));
 			Damage(FMath::Clamp((DeltaV - 200.f) * 0.012f, 1.f, 22.f));
 		};
-		Restart();
+		if (bAuto && !bMenuTest) { World->Load(Delivery); Restart(); Fade = 0.f; }
+		else GoToTitle();
 	}
 
+	if (bMenuTest) TestMenu();
+	UpdateMenu(Dt);
+	if (GetWorld()->IsPaused()) return;
 	StateTime += Dt;
 	PopupAge += Dt;
 	HitCooldown = FMath::Max(0.f, HitCooldown - Dt);
 	ReadInput();
 	Bike->bLookUp = bAtBeacon || State == ERunState::Won;
 	if (bAuto) Autopilot(Dt);
+	UpdateTricks(Dt);
+	UpdateRiding(Dt);
 	S = World->Project(Bike->GetActorLocation(), S, Lat);
 
 	if (State == ERunState::Riding)
@@ -226,10 +710,14 @@ void AStormGameMode::Tick(float Dt)
 		RunTime += Dt;
 		Front = FMath::Max(0.f, Front - Dt);
 		CheckStunts();
+		UpdateMission(Dt);
+		if (State != ERunState::Riding) return;
+		UpdateDangers(Dt);
+		if (State != ERunState::Riding) return;
 		if (S > World->BeaconS() - 45000.f && !bSecondWall && World->ZoneAt(S) == EZone::Dam) bSecondWall = true;
 		if (bSecondWall && !bAtBeacon)
 		{
-			SecondWall -= Dt;
+			if (World->Job().Wall <= 0.f) SecondWall -= Dt;
 			if (SecondWall <= 0.f) Finish(ERunState::Lost, TEXT("THE SECOND WALL CAUGHT YOU"));
 		}
 		bAtBeacon = S > World->BeaconS() - 1500.f && FMath::Abs(Bike->SpeedKmh()) < 15.f;
@@ -241,21 +729,27 @@ void AStormGameMode::Tick(float Dt)
 		{
 			// Only remember spots with nothing parked on them.
 			bool bClear = true;
+			for (const FHazard& Z : World->Hazards) if (S > Z.S - 1800.f && S < Z.S + 900.f) bClear = false;
 			for (const FObstacle& O : World->Obstacles) if (O.V == 0.f && O.S > S - 700.f && O.S < S + 2000.f && FMath::Abs(O.Lat) < O.Radius + 130.f) bClear = false;
 			if (bClear) SafeS = S;
 		}
 		StuckTime = Bike->IsTipped() ? StuckTime + Dt : 0.f;
 		WedgedTime = Bike->IsPushing() && FMath::Abs(Bike->ForwardCms()) < 80.f ? WedgedTime + Dt : 0.f;
+		if (WreckTime > 0.f) StuckTime = WedgedTime = 0.f;
 		if (WedgedTime > 2.5f) { WedgedTime = 0.f; Recover(false); }
 		if (Below > 700.f || StuckTime > 2.f) Recover(true);
 	}
 
 	const float Goal = State == ERunState::Won ? 0.34f : bAtBeacon ? 0.5f
+		// Chased: the light goes as the wall closes in.
+		: World->Job().Wall > 0.f ? FMath::Clamp(1.f - (S - WallS) / 13000.f, 0.f, 1.f) * 0.9f
 		// The air thins over the last stretch, so the beacon looms out of the dust.
 		: Front <= 0.f ? FMath::Lerp(0.6f, 1.f, FMath::Clamp((World->BeaconS() - S) / 14000.f, 0.f, 1.f)) : FMath::Clamp(1.f - Front / 12.f, 0.f, 1.f) * 0.45f;
 	StormAlpha = FMath::FInterpConstantTo(StormAlpha, Goal, Dt, 0.28f);
 	World->SetStorm(StormAlpha, RunTime);
 	static const bool bParked = FParse::Param(FCommandLine::Get(), TEXT("StormParked"));
+	World->UpdateHazards(State == ERunState::Ready ? 0.f : Dt, S, Lat, Bike->ForwardCms(), Bike->TopSpeed);
+	UpdateBike(Dt);
 	if (!bParked) World->UpdateTrucks(Dt, S, Lat, Bike->ForwardCms());
 	for (const FTruck& T : World->Trucks) if (T.bHonk)
 	{
@@ -266,7 +760,11 @@ void AStormGameMode::Tick(float Dt)
 	World->UpdateBeacon(Dt);
 	World->UpdateCrowd(Dt, S, Lat, Bike->ForwardCms());
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController(); PC && PC->PlayerCameraManager)
+	{
+		World->UpdatePickups(Dt, S);
 		World->UpdateDust(Dt, PC->PlayerCameraManager->GetCameraLocation(), FMath::Max(0.12f, StormAlpha));
+		World->UpdateWeather(Dt, PC->PlayerCameraManager->GetCameraLocation(), S);
+	}
 	if (bAuto) AutoReport(Dt);
 }
 
@@ -275,13 +773,14 @@ void AStormGameMode::Tick(float Dt)
 void AStormGameMode::Autopilot(float Dt)
 {
 	if (bWatch) { Bike->SetControls(0, 0, 0, true); return; }
-	if (State == ERunState::Ready && StateTime > 0.5f) State = ERunState::Riding;
+	if (State == ERunState::Ready && StateTime > 0.5f && Needle() > NeedleFrom + 0.05f && Needle() < NeedleTo - 0.05f) SetOff();
 	if (State != ERunState::Riding) { Bike->SetControls(0, Bike->ForwardCms() > 60.f ? 1 : 0, 0, true); return; }
 	if (bCrash) { Bike->SetControls(1.f, 0.f, 0.12f * FMath::Sin(AutoTime * 0.5f), false); return; }
 	const float Speed = FMath::Max(Bike->ForwardCms(), 0.f);
 
 	// Try each line across the road: simulate the bike really steering onto it, and keep the one that hits least.
 	const float Edge = FMath::Min3(World->HalfWidth(S), World->HalfWidth(S + Speed), World->HalfWidth(S + 4500.f)) - 130.f, V = FMath::Max(Speed, 400.f), Look = 500.f + Speed * 0.3f;
+	const float Horizon = FMath::Max(5000.f, V * 1.9f);
 	const float Turn = FMath::Lerp(Bike->LowSpeedTurn, Bike->HighSpeedTurn, FMath::Sqrt(FMath::Clamp(Speed / Bike->TopSpeed, 0.f, 1.f)));
 	FVector P0, T0, R0;
 	World->Sample(S, P0, T0, R0);
@@ -293,7 +792,7 @@ void AStormGameMode::Autopilot(float Dt)
 	for (const FObstacle& O : World->Obstacles)
 	{
 		const float D = O.S - S, Rate = V / FMath::Max(V - O.V, 100.f);
-		if (D > -350.f && D * Rate < 5000.f) Around.Add({ D * Rate, (O.Radius + 110.f) * Rate, O.Lat, O.Radius + 62.f });
+		if (!O.bMoves && D > -350.f && D * Rate < Horizon) Around.Add({ D * Rate, (O.Radius + 110.f) * Rate, O.Lat, O.Radius + 62.f });
 	}
 	float BestLat = 0.f, BestCost = TNumericLimits<float>::Max();
 	for (float L = -Edge; L <= Edge + 1.f; L += Edge / 14.f)
@@ -301,26 +800,36 @@ void AStormGameMode::Autopilot(float Dt)
 		float Cost = FMath::Abs(L) * 0.05f + FMath::Abs(L - AutoLat) * 0.15f;
 		float Y = Lat, Heading = Heading0, Drift = Drift0, Wheel = 0.f;
 		constexpr float Step = 100.f;
-		for (float X = 0.f; X < 5000.f; X += Step)
+		for (float X = 0.f; X < Horizon; X += Step)
 		{
 			const float Time = Step / V;
 			Wheel += (FMath::Clamp((FMath::Atan2(L - Y, Look) - Heading) * 3.2f - Wheel * Turn * 0.9f, -1.f, 1.f) - Wheel) * FMath::Min(1.f, 7.f * Time);
 			Heading += Wheel * Turn * Time;
-			Drift += (Heading - Drift) * FMath::Min(1.f, 8.f * Time);
+			Drift += (Heading - Drift) * FMath::Min(1.f, 8.f * Bike->GripScale * Time);
 			Y += FMath::Sin(Drift) * Step;
 			// Soon matters far more than later: there will be time to change line again.
 			const float Weight = FMath::Square(1500.f / FMath::Max(X, 500.f));
+			for (const FHazard& Z : World->Hazards) if (FMath::Abs(Z.S - S - X) < 260.f && World->WillBlock(Z, Y, X / V)) Cost += Weight * 700.f;
+			if (World->StrikeIn > 0.f && FMath::Abs(World->StrikeS - S - X) < 260.f && FMath::Abs(Y - World->StrikeLat) < 330.f) Cost += Weight * 260.f + 60.f;
 			for (const FNear& N : Around)
 			{
 				if (FMath::Abs(X - N.Meet) > N.Reach) continue;
 				const float Gap = FMath::Abs(Y - N.Lat) - N.Radius;
 				Cost += Weight * (Gap < 8.f ? 1000.f - Gap * 4.f : Gap < 60.f ? (60.f - Gap) * 2.f : 0.f);
 			}
+			for (const FPickup& K : World->Pickups)
+			{
+				if (K.bDone || FMath::Abs(K.S - S - X) > Step * 0.5f) continue;
+				Cost += FMath::Clamp(FMath::Abs(Y - K.Lat) - 70.f, 0.f, 400.f) * (K.Kind == EPickup::Drop ? 0.9f : 0.12f);
+			}
 			if (FMath::Abs(Y) > Edge + 60.f) Cost += Weight * (World->ZoneAt(S + X) == EZone::Pipe ? 800.f : 50.f);
 		}
 		if (Cost < BestCost) { BestCost = Cost; BestLat = L; }
 	}
 	AutoLat = BestLat;
+	bWantFocus = BestCost > 500.f && Boost > 0.25f;
+	for (const FTruck& K : World->Trucks) if (K.Dir > 0.f && K.S > S && K.S < S + 3000.f && FMath::Abs(K.Lat - Lat) < 260.f) { SoundHorn(); break; }
+	bWantBoost = BestCost < 60.f && !Around.ContainsByPredicate([](const FNear& N) { return N.Meet > 0.f; }) && World->BeaconS() - S > 9000.f && !Bike->IsAirborne() && Bike->GripScale > 0.8f && (Bike->Boost > 0.f || Boost > 0.6f);
 	FVector P, T, R;
 	if (FParse::Param(FCommandLine::Get(), TEXT("StormTrace")) && FMath::Fmod(AutoTime, 0.2f) < Dt)
 	{
@@ -332,8 +841,27 @@ void AStormGameMode::Autopilot(float Dt)
 	const FVector To = Bike->GetActorTransform().InverseTransformPosition(P + R * BestLat);
 	const float Angle = FMath::Atan2(To.Y, To.X), Yaw = Cast<UPrimitiveComponent>(Bike->GetRootComponent())->GetPhysicsAngularVelocityInRadians().Z;
 	const float Left = World->BeaconS() - 300.f - S;
-	const float Target = FMath::Min(2350.f, Left > 0.f ? FMath::Sqrt(2.f * 700.f * Left) : 0.f);
+	float Target = FMath::Min(Bike->TopSpeed * (Bike->Boost > 0.f ? 1.15f : 0.8545f), Left > 0.f ? FMath::Sqrt(2.f * Bike->Braking * 0.467f * Left) : 0.f);
+	// Brake for a train or a load that will be in the way whatever the line, and for a gap that is too tight at this speed.
+	for (const FHazard& Z : World->Hazards)
+	{
+		const float D = Z.S - S;
+		if (D < 200.f || D > 9000.f) continue;
+		bool bShut = false;
+		for (float Early = -0.15f; Early < 0.6f; Early += 0.15f) if (World->WillBlock(Z, BestLat, D / V + Early)) bShut = true;
+		if (bShut) { Target = FMath::Min(Target, FMath::Sqrt(2.f * Bike->Braking * 0.45f * FMath::Max(D - 1100.f, 0.f)) + 120.f); bWantBoost = false; }
+	}
+	// Heed the warnings: nobody goes through a barrier flat out on the fast bike.
+	for (const auto& Sign : World->Signs) if (S > Sign.Key - 8000.f && S < Sign.Key + 2500.f && Bike->TopSpeed > 3300.f) { Target = FMath::Min(Target, 2700.f); bWantBoost = false; }
+	if (BestCost > 420.f) { Target = FMath::Min(Target, FMath::Max(1150.f, Bike->TopSpeed * 0.42f)); bWantBoost = false; }
+	// Ease off for a gate it is not lined up with, as anybody would.
+	for (const FPickup& K : World->Pickups) if (!K.bDone && K.Kind == EPickup::Drop && K.S > S && K.S < S + 7000.f && FMath::Abs(K.Lat - Lat) > 130.f) { Target = FMath::Min(Target, 2700.f); bWantBoost = false; }
 	Bike->SetControls(Speed < Target ? 1.f : 0.f, Speed > Target + 150.f || Left < 0.f && Speed > 60.f ? 1.f : 0.f, Angle * 3.2f - Yaw * 0.9f, false);
+	// Down for the beams, and a different trick off every jump that gives time for one.
+	Bike->bTuck = World->Lows.ContainsByPredicate([&](float At) { return At > S - 200.f && At < S + FMath::Max(V, 800.f) * 0.8f; });
+	const float Rise = Bike->GetVelocity().Z;
+	if (Bike->IsAirborne() && AirClock > 0.02f && Bike->Trick == ETrick::None && TrickCount == 0 && Rise > 100.f) { static int32 First = 0; static const bool bPick = FParse::Value(FCommandLine::Get(), TEXT("StormTrick="), First); bWantTrick = true; bWantFlip = !bPick && Rise > 330.f; WantSide = (Jumps + First) % 3 == 1 ? 1.f : (Jumps + First) % 3 == 2 ? -1.f : 0.f; }
+	else if (bTrickFull || !Bike->IsAirborne()) bWantTrick = false;
 	if (bAtBeacon) Finish(ERunState::Won);
 }
 
@@ -380,7 +908,10 @@ void AStormGameMode::Watch()
 void AStormGameMode::AutoReport(float Dt)
 {
 	if (bRecord && AutoTime == 0.f) UAudioMixerBlueprintLibrary::StartRecordingOutput(this, 200.f);
+	const float Was = AutoTime;
 	AutoTime += Dt;
+	static const float ProfileAt = [] { float V = -1.f; FParse::Value(FCommandLine::Get(), TEXT("StormProfile="), V); return V; }();
+	if (Was < ProfileAt && AutoTime >= ProfileAt) GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
 	if ((Bike->IsAirborne() || Bike->IsTipped()) && AutoTime >= NextTrace)
 	{
 		NextTrace = AutoTime + 0.2f;
@@ -397,6 +928,8 @@ void AStormGameMode::AutoReport(float Dt)
 			SumGame += FPlatformTime::ToMilliseconds(GGameThreadTime);
 			SumRender += FPlatformTime::ToMilliseconds(GRenderThreadTime);
 			SumGpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+			static bool bProfiled = !FParse::Param(FCommandLine::Get(), TEXT("StormProfile"));
+			if (!bProfiled && AutoTime > 14.f) { bProfiled = true; GEngine->Exec(GetWorld(), TEXT("ProfileGPU")); }
 			if (Ms > 60.f) { ++Hitches; UE_LOG(LogTemp, Display, TEXT("STORM hitch %.0f ms at t=%.2f s=%.0f (shot due %.2f)"), Ms, AutoTime, S / 100.f, NextShot); }
 		}
 	}
@@ -409,7 +942,8 @@ void AStormGameMode::AutoReport(float Dt)
 	if (bWatch) Watch();
 	else if (bShots && AutoTime >= NextShot)
 	{
-		NextShot += 6.f;
+		static const float ShotGap = [] { float G = 6.f; FParse::Value(FCommandLine::Get(), TEXT("StormShotGap="), G); return G; }();
+		NextShot += ShotGap;
 		FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / FString::Printf(TEXT("StormShots/shot%02d.png"), ShotIndex++), true, false);
 	}
 	if (bShots && State == ERunState::Won && NextShot > AutoTime + 1.6f) NextShot = AutoTime + 1.5f;
@@ -418,7 +952,7 @@ void AStormGameMode::AutoReport(float Dt)
 	{
 		UE_LOG(LogTemp, Display, TEXT("STORM lost (%s) after %d recoveries, restarting"), *LossReason, Recoveries);
 		bRestarted = true;
-		World->ResetRun();
+		World->Load(Delivery);
 		Restart();
 		return;
 	}
@@ -434,8 +968,8 @@ void AStormGameMode::AutoReport(float Dt)
 			}
 			if (FPlatformTime::Seconds() < RecordEnd) return;
 		}
-		UE_LOG(LogTemp, Display, TEXT("STORM RESULT %s time=%.1f glass=%.0f score=%d max=%.0f jumps=%d recoveries=%d honks=%d crowd peak=%d of %d %s"),
-			State == ERunState::Won ? TEXT("WON") : State == ERunState::Lost ? TEXT("LOST") : TEXT("TIMEOUT"), RunTime, Glass, Score, MaxKmh, Jumps, Recoveries, Honks, World->CrowdPeak, World->Walkers.Num(), *LossReason);
+		UE_LOG(LogTemp, Display, TEXT("STORM RESULT %s delivery=%d stars=%d time=%.1f glass=%.0f score=%d max=%.0f jumps=%d recoveries=%d honks=%d crowd peak=%d of %d boosts=%d focus=%d horn=%d taken=%d gates=%d/%d wrecks=%d bike=%.0f tricks=%d ducks=%d/%d dodges=%d nears=%d drift=%.1f goals=%d rival=%.0f wall=%.0f pressure=%.0f pay=%d %s"),
+			State == ERunState::Won ? TEXT("WON") : State == ERunState::Lost ? TEXT("LOST") : TEXT("TIMEOUT"), Delivery + 1, Stars, RunTime, Glass, Score, MaxKmh, Jumps, Recoveries, Honks, World->CrowdPeak, World->Walkers.Num(), Boosts, Focuses, Horns, Taken, Dropped, World->Job().Drops, Wrecks, Bike->Condition, Tricks, Ducks, World->Lows.Num(), Dodges, Nears, DriftSum, GoalsMet, (S - RivalS) / 100.f, (S - WallS) / 100.f, Pressure, Pay.Total(), *LossReason);
 		UE_LOG(LogTemp, Display, TEXT("STORM frame ms: game %.1f render %.1f gpu %.1f, %d hitches"), SumGame / FMath::Max(Frames, 1), SumRender / FMath::Max(Frames, 1), SumGpu / FMath::Max(Frames, 1), Hitches);
 		UE_LOG(LogTemp, Display, TEXT("STORM fps avg=%.0f worst frame=%.0f ms"), Frames / FMath::Max(FPlatformTime::Seconds() - WallStart, 0.001), WorstMs);
 		FPlatformMisc::RequestExit(false);
@@ -462,22 +996,32 @@ void AStormHUD::Text(const FString& T, float X, float Y, float Size, FLinearColo
 void AStormHUD::DrawHUD()
 {
 	Super::DrawHUD();
-	const AStormGameMode* G = GetWorld()->GetAuthGameMode<AStormGameMode>();
+	AStormGameMode* G = GetWorld()->GetAuthGameMode<AStormGameMode>();
 	if (!G || !G->World || !G->Bike || !Canvas) return;
 	U = Canvas->SizeY / 1080.f;
 	const float W = Canvas->SizeX / U, Mid = W * 0.5f;
 	const FLinearColor Cream(1.f, .92f, .8f), Dim(1.f, .85f, .68f, .75f), Gold(1.f, .67f, .22f), Red(1.f, .16f, .08f);
 
+	if (G->IsMenu()) { DrawMenu(G); return; }
+	ON_SCOPE_EXIT { if (G->Fade > 0.f) DrawRect(FLinearColor(0, 0, 0, FMath::Min(G->Fade, 1.f)), 0, 0, Canvas->SizeX, Canvas->SizeY); };
+	const FDelivery& Job = G->World->Job();
+
 	// Objective
 	const float Left = FMath::Max(0.f, G->World->BeaconS() - G->S) / 100.f;
-	Text(TEXT("LAMP GLASS TO THE BEACON"), 60, 44, 26, Dim);
+	Text(FString::Printf(TEXT("%s TO THE BEACON"), *(Job.Twist ? FString(Job.Cargo) : FString(Job.Name).Replace(TEXT("THE "), TEXT("")))), 60, 44, 26, Dim);
 	Text(G->bAtBeacon ? FString((G->State == ERunState::Won ? TEXT("LIT") : TEXT("LIGHT IT"))) : FString::Printf(TEXT("%.0f M"), Left), 60, 78, 30, Gold);
 	DrawRect(FLinearColor(0, 0, 0, .4f), 60 * U, 118 * U, 300 * U, 4 * U);
 	DrawRect(Gold, 60 * U, 118 * U, 300 * U * FMath::Clamp(G->S / G->World->BeaconS(), 0.f, 1.f), 4 * U);
 
 	// Storm clock, then visibility, then the second wall
 	auto Time = [](float T) { return FString::Printf(TEXT("%02d:%04.1f"), (int32)T / 60, FMath::Fmod(T, 60.f)); };
-	if (G->bSecondWall)
+	if (Job.Wall > 0.f)
+	{
+		const float Behind = (G->S - G->WallS) / 100.f;
+		Text(Behind > 0.f ? TEXT("STORM WALL BEHIND") : TEXT("IN THE STORM WALL"), Mid, 34, 26, Behind > 0.f ? Dim : Red, .5f);
+		Text(FString::Printf(TEXT("%.0f M"), FMath::Max(Behind, 0.f)), Mid, 64, 50, Behind < 30.f ? Red : Behind < 80.f ? Gold : Cream, .5f);
+	}
+	else if (G->bSecondWall)
 	{
 		Text(TEXT("SECOND WALL"), Mid, 34, 26, Dim, .5f);
 		Text(Time(FMath::Max(G->SecondWall, 0.f)), Mid, 64, 50, G->SecondWall < 10.f ? Red : Cream, .5f);
@@ -494,18 +1038,84 @@ void AStormHUD::DrawHUD()
 	}
 
 	Text(FString::FromInt(G->Score), W - 60, 48, 44, Cream, 1.f);
+	if (G->Combo > 1)
+	{
+		Text(FString::Printf(TEXT("COMBO  x%d"), G->Combo), W - 60, 104, 34, Gold, 1.f);
+		DrawRect(Gold, (W - 60 - 180 * G->ComboLeft / 2.8f) * U, 152 * U, 180 * G->ComboLeft / 2.8f * U, 5 * U);
+	}
+	// The special rule of this job
+	float Line = 146.f;
+	if (Job.Drops > 0)
+	{
+		Text(FString::Printf(TEXT("GATES  %d / %d"), G->Dropped, Job.Drops - Job.DropsSpare), 60, Line, 28, G->Dropped >= Job.Drops - Job.DropsSpare ? Gold : Cream);
+		if (G->Missed) Text(FString::Printf(TEXT("missed %d, %d allowed"), G->Missed, Job.DropsSpare), 60, Line + 36, 22, G->Missed >= Job.DropsSpare ? Red : Dim);
+		for (const FPickup& X : G->World->Pickups) if (!X.bDone && X.Kind == EPickup::Drop) { if (X.S - G->S < 12000.f) Text(FString::Printf(TEXT("%s GATE  %.0f M"), X.Lat - G->Lat < -170.f ? TEXT("<<") : X.Lat - G->Lat > 170.f ? TEXT(">>") : TEXT("^"), (X.S - G->S) / 100.f), Mid, 150, 32, FLinearColor(.25f, 1.f, .45f), .5f); break; }
+		Line += 70.f;
+	}
+	if (Job.Rival > 0.f)
+	{
+		const float Lead = (G->S - G->RivalS) / 100.f;
+		Text(FString::Printf(TEXT("RIVAL  %.0f M %s"), FMath::Abs(Lead), Lead >= 0.f ? TEXT("BEHIND") : TEXT("AHEAD")), 60, Line, 28, Lead >= 0.f ? Gold : Cream);
+		DrawRect(FLinearColor(.1f, .9f, .5f), (60 + 300 * FMath::Clamp(G->RivalS / G->World->BeaconS(), 0.f, 1.f) - 3) * U, 112 * U, 6 * U, 16 * U);
+	}
+	if (Job.KeepKmh > 0.f)
+	{
+		const float Least = Job.KeepKmh / G->Bike->Spec().TargetScale;
+		const FLinearColor C = G->Pressure < 35.f ? Red : G->Bike->SpeedKmh() < Least ? Gold : Cream;
+		Text(FString::Printf(TEXT("LAMP PRESSURE     keep above %.0f km/h"), Least), 60, Line, 24, C);
+		DrawRect(FLinearColor(0, 0, 0, .45f), 60 * U, (Line + 36) * U, 300 * U, 10 * U);
+		DrawRect(C, 60 * U, (Line + 36) * U, 300 * G->Pressure / 100.f * U, 10 * U);
+	}
+	if (G->bFocus) for (int32 i = 0; i < 10; ++i)
+	{
+		const float D = 12.f * U;
+		const FLinearColor Edge(.02f, .05f, .10f, .055f * (10 - i));
+		DrawRect(Edge, 0, i * D, Canvas->SizeX, D); DrawRect(Edge, 0, Canvas->SizeY - (i + 1) * D, Canvas->SizeX, D);
+	}
 	Text(AStormWorld::ZoneName(G->World->ZoneAt(G->S)), 60, 980, 30, Cream);
+	if (G->ZoneAge < 2.6f && G->State == ERunState::Riding)
+	{
+		FLinearColor C = Cream;
+		C.A = FMath::Clamp(FMath::Min(G->ZoneAge * 3.f, (2.6f - G->ZoneAge) * 1.8f), 0.f, 1.f);
+		Text(AStormWorld::ZoneName(G->World->ZoneAt(G->S)), Mid, 205, 64, C, .5f);
+	}
+	if (G->WarnAge < 0.2f && G->State == ERunState::Riding && FMath::Fmod(G->RunTime * 2.4f, 1.f) < 0.75f) Text(FString::Printf(TEXT("!  %s  !"), *G->Warning), Mid, 296, 36, Gold, .5f);
 
 	Text(FString::Printf(TEXT("%.0f"), FMath::Abs(G->Bike->SpeedKmh())), W - 60, 930, 86, Cream, 1.f);
 	Text(TEXT("KM/H"), W - 60, 1012, 24, Dim, 1.f);
 	Text(FString::FromInt(G->Bike->Gear()), W - 250, 958, 50, Gold, 1.f);
 	Text(TEXT("GEAR"), W - 240, 1012, 24, Dim, 1.f);
 	Text(FString::Printf(TEXT("%.0f"), G->Glass), W - 350, 958, 50, G->Glass < 35.f ? Red : Cream, 1.f);
-	Text(TEXT("GLASS"), W - 340, 1012, 24, Dim, 1.f);
+	Text(Job.Cargo, W - 340, 1012, 24, Dim, 1.f);
+	const float Fit = G->Bike->Condition;
+	Text(FString::Printf(TEXT("%.0f"), Fit), W - 480, 958, 50, Fit < 35.f ? Red : Fit < 65.f ? Gold : Cream, 1.f);
+	Text(TEXT("BIKE"), W - 480, 1012, 24, Dim, 1.f);
+	// Boost: filled by close passes, air, drifts and slipstreams
+	const bool bReady = G->Boost > 0.2f;
+	Text(TEXT("BOOST"), W - 60 - 470, 890, 22, bReady ? Gold : Dim);
+	DrawRect(FLinearColor(0, 0, 0, .45f), (W - 440) * U, 898 * U, 380 * U, 10 * U);
+	DrawRect(G->Bike->Boost > 0.f ? FLinearColor(1.f, .45f, .1f) : bReady ? Gold : Dim, (W - 440) * U, 898 * U, 380 * G->Boost * U, 10 * U);
+	const TCHAR* Road = G->World->SnowNow > .5f ? TEXT("SNOW  LOW GRIP") : G->World->RainNow > .5f ? TEXT("RAIN  WET ROAD") : TEXT("");
+	Text(Road, 60, 940, 24, Dim);
+	for (int32 i = 0; i < Job.Goals.Num() && G->State == ERunState::Riding || i < Job.Goals.Num() && G->State == ERunState::Ready; ++i)
+	{
+		const FGoal& X = Job.Goals[i];
+		const bool bPaid = (G->Save->Best[G->Delivery].Goals & (1 << i)) != 0, bMet = G->GoalMet(X), bCounts = X.Kind < EGoal::Cargo && X.Need > 1.f && !bMet;
+		// What is settled at the beacon only says it is still on.
+		const FLinearColor C = !bMet ? Dim : X.Kind < EGoal::Cargo ? Gold : Cream;
+		DrawRect(bMet && X.Kind < EGoal::Cargo ? Gold : FLinearColor(1.f, .85f, .68f, .22f), 60 * U, (829 + i * 30) * U, 12 * U, 12 * U);
+		Text(X.Say() + (bCounts ? FString::Printf(TEXT("   %.0f"), G->GoalNow(X)) : FString()) + (bPaid ? TEXT("   paid") : TEXT("")), 82, 820 + i * 30, 21, C);
+	}
+	if (G->GoalAge < 2.8f && G->State == ERunState::Riding)
+	{
+		FLinearColor C(.35f, .95f, .50f, FMath::Clamp((2.8f - G->GoalAge) * 2.f, 0.f, 1.f));
+		Text(FString::Printf(TEXT("BONUS DONE:  %s"), *G->GoalSay), Mid, 352, 34, C, .5f);
+	}
+	if (G->bGust) Text(G->GustSide < 0.f ? TEXT("<<<  GUST") : TEXT("GUST  >>>"), Mid, 930, 30, Gold, .5f);
 
 	if (G->PopupAge < 1.8f && !G->Popup.IsEmpty())
 	{
-		FLinearColor C = G->Popup.StartsWith(TEXT("GLASS")) ? Red : Gold;
+		FLinearColor C = G->bPopupBad ? Red : Gold;
 		C.A = FMath::Clamp((1.8f - G->PopupAge) * 2.5f, 0.f, 1.f);
 		Text(G->Popup, W * 0.66f, 400 - G->PopupAge * 22.f, 38, C);
 	}
@@ -515,9 +1125,23 @@ void AStormHUD::DrawHUD()
 		Text(A, Mid, Y + 18, 84, C, .5f);
 		Text(B, Mid, Y + 125, 32, Cream, .5f);
 	};
-	if (G->State == ERunState::Ready && !FParse::Param(FCommandLine::Get(), TEXT("StormWatch"))) Banner(TEXT("OUTRUN THE STORM"), TEXT("W / S  ride and brake     A / D  steer     SPACE  handbrake     R  reset"), Cream);
-	else if (G->State == ERunState::Won) { if (G->StateTime > 4.5f) Banner(TEXT("THE BEACON IS LIT"), FString::Printf(TEXT("Score %d     Glass %.0f     Time %s     R  ride again"), G->Score, G->Glass, *Time(G->RunTime)), Gold, 700.f); }
-	else if (G->State == ERunState::Lost) Banner(G->LossReason, TEXT("R  try again"), Red);
+	if (G->State == ERunState::Ready && !FParse::Param(FCommandLine::Get(), TEXT("StormWatch"))) 
+	{
+		Banner(Job.Name, TEXT("W / S  ride and brake     A / D  steer     SPACE  drift     SHIFT  boost     CTRL  slow time     C  duck     H  horn     R  reset     P  pause"), Cream);
+		DrawRect(FLinearColor(0, 0, 0, .5f), 0, 566 * U, Canvas->SizeX, 176 * U);
+		Text(TEXT("In the air:  SPACE  superman     SPACE + A / D  whip     SPACE + S  backflip     finish before you land"), Mid, 578, 27, Cream, .5f);
+		// Rev counter for the start
+		const float X0 = Mid - 260.f, Wide = 520.f, N = G->Needle();
+		const bool bIn = N >= AStormGameMode::NeedleFrom && N <= AStormGameMode::NeedleTo;
+		DrawRect(FLinearColor(0, 0, 0, .55f), (X0 - 6) * U, 646 * U, (Wide + 12) * U, 34 * U);
+		DrawRect(FLinearColor(1.f, .85f, .68f, .22f), X0 * U, 652 * U, Wide * U, 22 * U);
+		DrawRect(Gold, (X0 + Wide * AStormGameMode::NeedleFrom) * U, 652 * U, Wide * (AStormGameMode::NeedleTo - AStormGameMode::NeedleFrom) * U, 22 * U);
+		DrawRect(bIn ? FLinearColor::White : Cream, (X0 + Wide * N - 4) * U, 640 * U, 8 * U, 46 * U);
+		Text(TEXT("Press W in the gold for a perfect start"), Mid, 696, 28, bIn ? Gold : Cream, .5f);
+		if (Job.Twist) Text(FString(Job.Twist).ToUpper(), Mid, 510, 40, Gold, .5f);
+	}
+	else if (G->State == ERunState::Lost) Banner(G->LossReason, FString(), Red);
+	else if (G->State == ERunState::Won) {}
 	else if (G->bAtBeacon) Banner(TEXT("LIGHT IT"), TEXT("Press E"), Gold, 700.f);
 	else if (G->S > G->World->BeaconS() - 1500.f) Text(TEXT("STOP AT THE BEACON"), Mid, 340, 48, Gold, .5f);
 }

@@ -1,6 +1,6 @@
 # Imports Tools/art/snd into /Game/StormRun/Sounds. Safe to run again.
 import unreal, os, glob
-D = "/Game/StormRun/Sounds"; LOOPS = {"S_Engine", "S_Truck", "S_Wind", "S_Storm", "S_Crowd", "S_Foundry", "S_Skid"}
+D = "/Game/StormRun/Sounds"; LOOPS = {"S_Engine", "S_Truck", "S_Wind", "S_Storm", "S_Crowd", "S_Foundry", "S_Skid", "S_Rain"}
 files = sorted(glob.glob("C:/UnrealProjects/Gamee/Tools/art/snd/*.wav")); tasks = []
 for f in files:
     t = unreal.AssetImportTask()

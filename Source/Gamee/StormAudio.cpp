@@ -6,7 +6,7 @@
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundWave.h"
 
-namespace { enum ELoop { Engine, Wind, Storm, Crowd, Foundry, Skid, LoopCount }; }
+namespace { enum ELoop { Engine, Wind, Storm, Crowd, Foundry, Skid, Rain, LoopCount }; }
 
 AStormAudio::AStormAudio()
 {
@@ -43,10 +43,10 @@ UAudioComponent* AStormAudio::Loop(const TCHAR* Name, bool bInWorld)
 void AStormAudio::BeginPlay()
 {
 	Super::BeginPlay();
-	for (const TCHAR* N : { TEXT("S_Engine"), TEXT("S_Wind"), TEXT("S_Storm"), TEXT("S_Crowd"), TEXT("S_Foundry"), TEXT("S_Skid") }) Loops.Add(Loop(N, false));
+	for (const TCHAR* N : { TEXT("S_Engine"), TEXT("S_Wind"), TEXT("S_Storm"), TEXT("S_Crowd"), TEXT("S_Foundry"), TEXT("S_Skid"), TEXT("S_Rain") }) Loops.Add(Loop(N, false));
 	for (int32 i = 0; i < 3; ++i) TruckLoops.Add(Loop(TEXT("S_Truck"), true));
 	// Load the effects now so the first crash does not hitch.
-	for (const TCHAR* N : { TEXT("S_Crash"), TEXT("S_Land"), TEXT("S_Glass"), TEXT("S_Rattle"), TEXT("S_Whoosh"), TEXT("S_Horn"), TEXT("S_Beacon"), TEXT("S_Lost") }) Wave(N);
+	for (const TCHAR* N : { TEXT("S_Crash"), TEXT("S_Land"), TEXT("S_Glass"), TEXT("S_Rattle"), TEXT("S_Whoosh"), TEXT("S_Horn"), TEXT("S_Beacon"), TEXT("S_Lost"), TEXT("S_Boost"), TEXT("S_Thunder") }) Wave(N);
 }
 
 void AStormAudio::Play(const TCHAR* Name, float Volume, float Pitch)
@@ -65,9 +65,8 @@ void AStormAudio::UpdateMix(float Dt, const AStormWorld* World, const ASidecarBi
 	const float Kmh = FMath::Abs(Bike->SpeedKmh()), Fast = FMath::Clamp(Kmh / 85.f, 0.f, 1.2f), Gas = Bike->IsPushing() ? 1.f : 0.f;
 
 	// Revs climb through each gear and drop on the change; with the wheels off the ground they race.
-	static const float Low[] = { 0.f, 22.f, 45.f, 74.f, 112.f };
 	const int32 G = Bike->Gear();
-	const float InGear = FMath::Clamp((Kmh - Low[G - 1]) / (Low[G] - Low[G - 1]), 0.f, 1.f);
+	const float InGear = FMath::Clamp((Kmh - Bike->GearStart(G)) / (Bike->GearStart(G + 1) - Bike->GearStart(G)), 0.f, 1.f);
 	float Want = FMath::Lerp(G == 1 ? 0.45f : 0.85f, 1.35f, InGear) + 0.06f * Gas;
 	if (Bike->IsAirborne() && Gas > 0.f) Want = 1.6f;
 	Revs = FMath::FInterpTo(Revs, Want, Dt, 7.f);
@@ -75,17 +74,18 @@ void AStormAudio::UpdateMix(float Dt, const AStormWorld* World, const ASidecarBi
 	const EZone Z = World->ZoneAt(S);
 	const float Target[LoopCount] = {
 		0.34f + 0.26f * Gas + 0.10f * Fast,
-		0.50f * Fast * Fast * (Z == EZone::Pipe ? 1.4f : 1.f),
+		0.50f * Fast * Fast * (Z == EZone::Pipe ? 1.4f : 1.f) + 0.42f * World->WindNow,
 		1.05f * StormA + (Z == EZone::Pipe ? 0.18f : 0.03f),
-		(Z == EZone::Market ? 0.50f : Z == EZone::Steps ? 0.30f : 0.f) * (1.f - 0.75f * StormA),
-		Z == EZone::Hall ? 0.60f : 0.f,
-		Bike->IsAirborne() ? 0.f : FMath::Clamp((Bike->SlideCms() - 260.f) / 700.f, 0.f, 1.f) * 0.7f };
+		(Z == EZone::Market ? 0.50f : Z == EZone::Steps || Z == EZone::Alley ? 0.30f : Z == EZone::Quay || Z == EZone::Yard ? 0.10f : 0.f) * (1.f - 0.75f * StormA),
+		Z == EZone::Hall ? 0.60f : Z == EZone::Yard || Z == EZone::Quarry ? 0.16f : 0.f,
+		Bike->IsAirborne() ? 0.f : FMath::Clamp((Bike->SlideCms() - 260.f) / 700.f, 0.f, 1.f) * 0.7f,
+		0.75f * World->RainNow };
 	for (int32 i = 0; i < LoopCount; ++i)
 	{
 		Volumes[i] = FMath::FInterpTo(Volumes[i], Target[i], Dt, i == Engine || i == Skid ? 9.f : 1.6f);
 		Loops[i]->SetVolumeMultiplier(Volumes[i] * Master);
 	}
-	Loops[Engine]->SetPitchMultiplier(Revs * (Z == EZone::Hall ? 0.98f : 1.f));
+	Loops[Engine]->SetPitchMultiplier(Revs * Bike->Spec().Voice * (Z == EZone::Hall ? 0.98f : 1.f));
 	Loops[Wind]->SetPitchMultiplier(0.8f + 0.35f * Fast);
 
 	// The nearest few trucks get an engine; pitch follows how fast they close on you.

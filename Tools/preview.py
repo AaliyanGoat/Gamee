@@ -40,6 +40,10 @@ elif MODE == "bike":
     load("SM_BikeBody"); load("SM_BikeFork",(72,-30,0)); load("SM_Rider",(-22,-30,42)); load("SM_RiderCoat",(-34,-30,48),rot=(0,-14,0))
     for l in ((80,-30,-10),(-68,-30,-10),(-8,72,-10)): load("SM_Wheel", l)
     shot("bike_back.png",(-330,60,150),(0,10,35)); shot("bike_side.png",(90,-400,110),(0,0,35)); shot("grip.png",(-60,60,130),(40,5,68),50); shot("bike_front.png",(330,250,140),(0,5,35))
+elif MODE == "sport":
+    load("SM_SportBody"); load("SM_SportFork",(72,0,0)); load("SM_SportRider",(-22,0,42))
+    for l in ((80,0,-10),(-68,0,-10)): load("SM_SportWheel", l)
+    shot("sport_side.png",(20,-420,70),(0,0,30)); shot("sport_front.png",(330,240,120),(0,0,30)); shot("sport_back.png",(-330,120,150),(0,0,30))
 else:
     for i,(n,sz) in enumerate([("SM_Window",(214,17,159)),("SM_Shop",(119,16,199)),("SM_Balcony",(200,110,116)),("SM_AirCon",(70,50,56)),("SM_Barrel",(70,70,100)),("SM_Crate",(104,104,99)),("SM_Awning",(330,240,40)),("SM_Stall",(260,90,100)),("SM_WaterTank",(180,180,225))]):
         load(n,((i%5)*300,0,(i//5)*300),[v/100 for v in sz])

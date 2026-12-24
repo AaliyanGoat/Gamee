@@ -2,12 +2,16 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
+#include "StormGarage.h"
+#include "StormDelivery.h"
 #include "StormGame.generated.h"
 
 class AStormWorld;
 class ASidecarBike;
 
 enum class ERunState : uint8 { Ready, Riding, Won, Lost };
+enum class EScreen : uint8 { None, Title, Garage, Deliveries, Settings, Pause, Result };
+enum class EMenuKey : uint8 { Up, Down, Left, Right, Accept, Back };
 
 /** Rules of the run: storm clock, cargo, score, resets, winning and losing. */
 UCLASS()
@@ -19,11 +23,6 @@ public:
 	virtual void StartPlay() override;
 	virtual void Tick(float Dt) override;
 
-	/** Seconds until the storm reaches the rider. */
-	UPROPERTY(EditAnywhere, Category = "Storm Run") float FrontSeconds = 55.f;
-	/** Seconds allowed on the dam before the second wall lands. */
-	UPROPERTY(EditAnywhere, Category = "Storm Run") float SecondWallSeconds = 50.f;
-
 	UPROPERTY() TObjectPtr<AStormWorld> World;
 	UPROPERTY() TObjectPtr<ASidecarBike> Bike;
 	float StateTime = 0;
@@ -32,15 +31,131 @@ public:
 	ERunState State = ERunState::Ready;
 	float Front = 0, SecondWall = 0, Glass = 100, RunTime = 0, S = 0, Lat = 0;
 	int32 Score = 0;
+	/** Charge for the boost, 0 to 1. */
+	float Boost = 0.f;
+	/** Stunts done in quick succession: each multiplies the next, up to five times. */
+	int32 Combo = 0;
+	float ComboLeft = 0.f;
+	/** Slowed time while the rider concentrates. It is paid for from the boost. */
+	bool bFocus = false;
+	/** Special jobs: parcels handed over and missed, where the rival and the storm wall are, and the lamp's pressure. */
+	int32 Dropped = 0, Missed = 0;
+	float RivalS = 0.f, WallS = 0.f, Pressure = 100.f;
+	bool bGust = false;
+	/** Which way the wind pushes: -1 left, 1 right. */
+	float GustSide = 1.f;
 	bool bSecondWall = false, bAtBeacon = false;
 	FString Popup, LossReason;
 	float PopupAge = 99.f;
+	bool bPopupBad = false;
+	/** The barrier coming up, and the district just entered. */
+	FString Warning;
+	float WarnAge = 99.f, ZoneAge = 99.f;
+
+	/** Where the needle is before the start, 0 to 1. Setting off with it in the gold gives a flying start. */
+	float Needle() const { const float K = FMath::Fmod(StateTime * 0.95f, 2.f); return K < 1.f ? K : 2.f - K; }
+	static constexpr float NeedleFrom = 0.68f;
+	static constexpr float NeedleTo = 0.90f;
+	void SetOff();
+	/** Bonuses: what has been done so far on this ride. */
+	int32 Perfects = 0, Tricks = 0, Ducks = 0, Dodges = 0, Nears = 0, BestCombo = 0;
+	float DriftSum = 0.f;
+	float GoalNow(const FGoal& X) const;
+	bool GoalMet(const FGoal& X) const { return GoalNow(X) >= X.Need; }
+	/** Bonuses met so far, and those paid for by the last win, one bit each. */
+	int32 GoalsMet = 0, GoalsPaid = 0;
+	FString GoalSay;
+	float GoalAge = 99.f;
+
+	/** How much of the full picture is really drawn at this graphics level; anti-aliasing rebuilds the rest. */
+	static void SetDrawScale();
+
+	// Menus (StormMenu.cpp)
+	EScreen Screen = EScreen::None;
+	int32 Cursor = 0;
+	/** The delivery being ridden, or last chosen. */
+	int32 Delivery = 0;
+	/** What the last win earned. */
+	int32 Stars = 0;
+	bool bNewBest = false;
+	/** What the last ride paid. */
+	FPay Pay;
+	/** What is being looked at in the garage, one per ELook. It may not be bought yet. */
+	int32 OnShow[FGarage::Looks] = {};
+	/** Seconds left to say why something could not be bought. */
+	float Refused = 0.f;
+	/** The garage's lines: the bike, the upgrades, then paint, helmet and back. */
+	static bool LookAt(int32 Line, ELook& Out);
+	static bool PartAt(int32 Line, EPart& Out);
+	/** 0 = clear, 1 = black, while a city is being built. */
+	float Fade = 1.f;
+	UPROPERTY() TObjectPtr<class UStormSave> Save;
+	/** Where the display drew each menu line, so the mouse can point at it. */
+	TArray<FBox2D> Lines;
+	TArray<FString> MenuLines() const;
+	bool IsMenu() const { return Screen != EScreen::None; }
 
 private:
 	float WedgedTime = 0, StormAlpha = 0, HitCooldown = 0, StuckTime = 0, SafeS = 0, PipeStart = -1;
-	bool bBoomDone = false;
+	int32 BoomsDone = 0, Boosts = 0;
+	bool bWantBoost = false, bWantFocus = false, bRivalAhead = true;
+	int32 Horns = 0, Focuses = 0, Taken = 0;
+	float RivalLat = 0.f, RivalSpeed = 0.f, RivalLean = 0.f, Grace = 0.f, HornWait = 0.f;
+	void UpdateMission(float Dt);
+	void SoundHorn();
+	void SetFocus(bool bOn);
+	int32 NextSign = 0, Wrecks = 0;
+	/** Counts down while a wrecked bike lies in the road. */
+	float WreckTime = 0.f, SmokeWait = 0.f, ScrapeWait = 0.f;
+	EZone LastZone = EZone::Dam;
+	void UpdateBike(float Dt);
+	/** Air tricks: seconds in the air, points not yet landed, and what was done. */
+	bool bWantTrick = false, bWantFlip = false, bTrickWas = false, bTrickFull = false;
+	float WantSide = 0.f, AirClock = 0.f, NextStrike = 0.f, LastS = 0.f;
+	int32 TrickPoints = 0, TrickCount = 0;
+	FString TrickName;
+	int32 Resets = 0;
+	void UpdateTricks(float Dt);
+	/** Called on landing. True if the landing was spoiled by a trick half done. */
+	bool LandTrick(float Air);
+	void UpdateDangers(float Dt);
+	float HookedTime = 0.f, LastHook = -99.f, DriftTime = 0.f, Slipstream = 0.f;
+	void UpdateRiding(float Dt);
 
 	void Restart();
+
+	EScreen SettingsFrom = EScreen::Title;
+	int32 LoadNext = INDEX_NONE;
+	bool bNextIsTitle = false, bNextIsGarage = false;
+	FVector2D LastMouse = FVector2D(-1.f, -1.f);
+	UPROPERTY() TObjectPtr<class ACameraActor> MenuCam;
+	float MenuClock = 0.f;
+	FString SaveSlot;
+	void Open(EScreen To, int32 At = 0);
+	void Press(EMenuKey Key);
+	void ReadMenu();
+	void UpdateMenu(float Dt);
+	void StartDelivery(int32 Which);
+	void GoToTitle();
+	void SetPaused(bool bOn);
+	void ChangeSetting(int32 Line, int32 By);
+	void ApplyVolume();
+	/** Dresses and tunes the bike as saved, or as being looked at in the garage. */
+	void FitBike(bool bAsLooked = false);
+	void OpenGarage();
+	void Browse(ELook Which, int32 By);
+	void Buy(int32 Line);
+	void PayOut(const FPay& P);
+
+	/** -StormMenu: works the menus with real key presses, checks the outcome and takes pictures. */
+	bool bMenuTest = false;
+	int32 TestQuality = -1;
+	int32 TestStep = 0, TestFails = 0;
+	double TestNext = 0.0;
+	float TestS = 0.f;
+	void TestMenu();
+	int32 GarageStep = 0;
+	bool TestGarage();
 	void Award(const FString& Name, int32 Points);
 	void Damage(float Amount);
 	void Finish(ERunState Result, const FString& Why = FString());
@@ -75,6 +190,8 @@ class GAMEE_API AStormHUD : public AHUD
 public:
 	virtual void DrawHUD() override;
 private:
+	void DrawMenu(AStormGameMode* G);
+	void Star(float X, float Y, float R, bool bWon);
 	void Text(const FString& T, float X, float Y, float Size, FLinearColor C, float AlignX = 0.f);
 	float U = 1.f;
 };

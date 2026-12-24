@@ -69,4 +69,9 @@ t = T(1.0); horn = sum(np.tanh(2.2 * np.sin(2 * np.pi * f * t + .02 * np.sin(38 
 t = T(6); ig = np.exp(-t / .12) * band(noise(6), 40, 900) * 9
 ch = sum(np.sin(2 * np.pi * f * t + .3 * np.sin(2 * np.pi * .7 * t + i)) / (1 + .35 * i) for i, f in enumerate((73.4, 110, 146.8, 220, 277.2, 440))) * (1 - np.exp(-t / .9)) * np.minimum(1, (6 - t) / 2.5); save("S_Beacon", ig + ch, .17, False)
 t = T(2.6); f = 160 * np.exp(-t * .55); save("S_Lost", (np.sin(2 * np.pi * np.cumsum(f) / SR) + .5 * np.sin(2 * np.pi * np.cumsum(f * 1.19) / SR)) * np.exp(-t / 1.0), .15, False)
+d = np.zeros(int(6 * SR)); d[rng.integers(0, len(d), 5200)] = rng.random(5200)**3 * 9
+save("S_Rain", band(noise(6), 700, 7000) * .5 + ring(d, [(2100, .002, 1.), (3700, .0015, .8), (900, .004, .5)]) * .35, .13, True)
+t = T(1.1); save("S_Boost", band(noise(1.1), 120, 2600) * (1 - np.exp(-t / .05)) * np.exp(-t / .4) * 2 + np.sin(2 * np.pi * np.cumsum(70 + 190 * t) / SR) * np.exp(-t / .5), .19, False)
+t = T(4.2); roll = band(noise(4.2), 28, 240); crack = band(noise(4.2), 900, 8000)
+save("S_Thunder", roll / roll.std() * np.exp(-t / 1.1) * (.55 + .45 * slow(4.2, 9)) * 1.5 + crack / crack.std() * (np.exp(-t / .05) + .5 * np.exp(-np.maximum(t - .13, 0) / .07) * (t > .13)) * 1.6, .19, False)
 print("SOUNDS DONE")

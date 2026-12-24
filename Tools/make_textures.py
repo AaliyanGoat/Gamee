@@ -95,4 +95,6 @@ ledge = (np.abs(w_ - .02) < .03).astype(float)
 v = .52 + (mid - .5) * .28 + (big - .5) * .2 - step(.55, .9, streak) * .2
 c = mix(mix(rgb(v), rgb(v * .5, (.7, 1.05, .95)), shut), rgb(np.full((N, N), .07)), win)
 surface("Facade", c * (1 + .25 * ledge)[..., None], .85 - .6 * win, (1 - win) * 3 + ledge * 2 + shut, 1.2)
+# Cloud cover: billows over broad banks, red = thickness
+save("T_Clouds_D", rgb(np.clip((noise(1, 8, 1.1) - .5) * .75 + (noise(6, 200, 1.35, (1, .55)) - .5) * .7 + .5, 0, 1)), np.ones((N, N)))
 print("TEXTURES DONE", sorted(os.listdir(OUT)))

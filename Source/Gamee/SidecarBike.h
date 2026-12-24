@@ -8,7 +8,26 @@ class UCameraComponent;
 class UStaticMeshComponent;
 class AStormWorld;
 
-/** Sidecar motorcycle with ray-cast suspension and arcade tyre grip. */
+/** What sets one machine apart from the other. */
+struct FBikeSpec
+{
+	const TCHAR* Name;
+	const TCHAR* Note;
+	float TopSpeed, Acceleration, Braking, Grip, LowSpeedTurn, HighSpeedTurn;
+	/** Degrees of lean in a fast corner. */
+	float Lean;
+	/** Extra strain on the cargo, and how much less time the target allows. */
+	float Shake, TargetScale;
+	/** Pitch of the engine sound. */
+	float Voice;
+	static constexpr int32 Count = 2;
+	static const FBikeSpec& Get(int32 i);
+};
+
+/** Showing off in the air. */
+enum class ETrick : uint8 { None, Superman, WhipLeft, WhipRight, Flip };
+
+/** Motorcycle with ray-cast suspension and arcade tyre grip. */
 UCLASS()
 class GAMEE_API ASidecarBike : public APawn
 {
@@ -25,6 +44,11 @@ public:
 	float SpeedKmh() const { return ForwardSpeed * 0.036f; }
 	float ForwardCms() const { return ForwardSpeed; }
 	int32 Gear() const;
+	/** Speed at which gear G (1 to 5) begins, in km/h. */
+	float GearStart(int32 G) const;
+	/** Swaps the machine: 0 the sidecar, 1 the sport bike. */
+	void SetBike(int32 i);
+	const FBikeSpec& Spec() const { return FBikeSpec::Get(Bike); }
 	bool IsAirborne() const { return AirTime > 0.12f; }
 	bool IsTipped() const { return GetActorUpVector().Z < 0.35f; }
 	/** Sideways slip of the tyres, for the skid sound. */
@@ -39,10 +63,46 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Handling") float LowSpeedTurn = 1.9f;
 	UPROPERTY(EditAnywhere, Category = "Handling") float HighSpeedTurn = 0.72f;
 
+	/** Extra shove from the boost, 0 or 1; how well the road holds, 1 being dry; and a push from the wind in cm/s2. */
+	float Boost = 0.f, GripScale = 1.f;
+	FVector WindPush = FVector::ZeroVector;
+
+	/** Recolours the bottles in the sidecar to suit the delivery. */
+	void SetCargo(const FLinearColor& Color, float Metallic);
+	/** Fits an engine: factors on what this machine comes with. */
+	void Tune(float Speed, float Pull);
+	/** Colours the machine and the rider's helmet. On the sport bike the leathers match the helmet. */
+	void SetLook(const FLinearColor& Paint, float PaintMetal, const FLinearColor& Helmet, float HelmetMetal);
+
 	/** Seconds of air (sent on landing), and landing speed in cm/s. */
 	TFunction<void(float, float)> OnLanded;
-	/** Change of speed caused by hitting something, in cm/s. */
-	TFunction<void(float)> OnImpact;
+	/** Change of speed caused by hitting something, in cm/s, and where. */
+	TFunction<void(float, const FVector&)> OnImpact;
+	/** Sliding along a wall. */
+	TFunction<void(const FVector&)> OnScrape;
+
+	/** State of the machine: 100 as new, 0 a wreck. A battered bike is slower, pulls to one side and coughs. */
+	float Condition = 100.f;
+	void Hurt(float Amount);
+	void Repair(float Amount);
+	/** The end of the machine for now: throws it over and cuts the engine. */
+	void Wreck();
+	/** Flat on the tank: faster, steadier in the wind and low enough for a beam, but slow to turn. */
+	bool bTuck = false;
+	float Tucked = 0.f;
+	/** What the rider is doing in the air, and how far into it, 0 to 1. A flip runs from 0 to 1 once and is done. */
+	ETrick Trick = ETrick::None;
+	float TrickPose = 0.f;
+	/** Shoves the bike along, in cm/s. */
+	void Shove(float Speed);
+	/** Knocks the rider silly for a moment, keeping this share of the speed. */
+	void Knock(float Seconds, float Keep);
+	/** The way the road runs here: after a crash the bike comes round to it instead of shooting across into the other wall. */
+	FVector RoadDir = FVector::ZeroVector;
+	bool IsStunned() const { return Stun > 0.f; }
+	/** 0 when sound, 1 when it can hardly go on. */
+	float Ruin() const { return FMath::Clamp(1.f - Condition / 80.f, 0.f, 1.f); }
+	FVector EngineAt() const { return GetActorTransform().TransformPosition(FVector(6.f, Bike == 1 ? 0.f : -30.f, 12.f)); }
 	/** Tilts the camera up to show the beacon. */
 	bool bLookUp = false;
 
@@ -50,9 +110,16 @@ private:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UBoxComponent> Chassis;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
 	UPROPERTY() TObjectPtr<USceneComponent> Wheels[3];
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Body;
 	UPROPERTY() TObjectPtr<USceneComponent> Forks;
 	UPROPERTY() TObjectPtr<USceneComponent> Rider;
-	UPROPERTY() TObjectPtr<UStaticMeshComponent> Coat;
+	/** Everything you see hangs from here, at road height, so the bike can lean without disturbing the physics. */
+	UPROPERTY() TObjectPtr<USceneComponent> Frame;
+	UPROPERTY() TArray<TObjectPtr<USceneComponent>> Visuals;
+	int32 Bike = 0;
+	/** Seconds the rider has no control after a hard knock; which way things got bent; how hard the view shakes. */
+	float Settle = 0.f, Stun = 0.f, Bent = 1.f, Jolt = 0.f, CrashWait = 0.f;
+	float LeanNow = 0.f, BoostSmooth = 0.f;
 	UPROPERTY() TObjectPtr<class UPointLightComponent> TailLight;
 	UPROPERTY() TObjectPtr<class USpotLightComponent> HeadLight;
 

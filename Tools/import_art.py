@@ -9,10 +9,14 @@ def task(f, dest, options=None):
     for k, v in dict(filename=f, destination_path=dest, automated=True, replace_existing=True, save=False).items(): t.set_editor_property(k, v)
     if options: t.set_editor_property("options", options)
     return t
-tex = sorted(glob.glob(ART + "/tex/*.png")); tools.import_asset_tasks([task(f, T) for f in tex])
+# Set STORM_SINCE to a number of minutes to bring in only the files changed since then.
+import time; SINCE = float(os.environ.get("STORM_SINCE", "0")) * 60; fresh = lambda F: [f for f in F if not SINCE or time.time() - os.path.getmtime(f) < SINCE]
+tex = fresh(sorted(glob.glob(ART + "/tex/*.png"))); tools.import_asset_tasks([task(f, T) for f in tex])
 for f in tex:
     n = os.path.basename(f)[:-4]; a = EAL.load_asset(T + "/" + n)
-    a.set_editor_property("srgb", False)
+    photo = n.endswith("_P")  # photographs with cut-out alpha: hair, brows, eyes
+    a.set_editor_property("srgb", photo)
+    if photo: a.set_editor_property("do_scale_mips_for_alpha_coverage", True); a.set_editor_property("alpha_coverage_thresholds", unreal.Vector4(0, 0, 0, .4))
     a.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP if n.endswith("_N") else unreal.TextureCompressionSettings.TC_DEFAULT)
     EAL.save_asset(T + "/" + n, False)
 def fbx():
@@ -20,7 +24,7 @@ def fbx():
     o.mesh_type_to_import = unreal.FBXImportType.FBXIT_STATIC_MESH; d = o.static_mesh_import_data
     d.combine_meshes = True; d.auto_generate_collision = False; d.generate_lightmap_u_vs = False; d.normal_import_method = unreal.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS
     return o
-models = sorted(glob.glob(ART + "/fbx/*.fbx")); tools.import_asset_tasks([task(f, M, fbx()) for f in models])
+models = fresh(sorted(glob.glob(ART + "/fbx/*.fbx"))); tools.import_asset_tasks([task(f, M, fbx()) for f in models])
 STREET = {"SM_Window", "SM_Shop", "SM_Balcony", "SM_AirCon", "SM_Barrel", "SM_Crate", "SM_Stall", "SM_WaterTank", "SM_Truck", "SM_TruckWheel", "SM_LampPost", "SM_Sign"}
 for f in models:
     n = os.path.basename(f)[:-4]; a = EAL.load_asset(M + "/" + n)
@@ -53,6 +57,13 @@ def material(name, world, kind=""):
         first = node(X.MaterialExpressionSaturate, -1600, -300); link(which, first, "")
         less = node(X.MaterialExpressionSubtract, -1700, -400, const_b=1.); link(which, less, "A"); second = node(X.MaterialExpressionSaturate, -1550, -400); link(less, second, "")
         color = mul(color, pick(pick(d[0], d[1], first, -1500), d[2], second, -1300), -1150, -100)  # Color tints the person's own colour
+    def custom(code, kind_, y, **pins):
+        c = node(X.MaterialExpressionCustom, -100, y, code=code, output_type=kind_); ins = []
+        for n_ in pins: i = X.CustomInput(); i.set_editor_property("input_name", n_); ins.append(i)
+        c.set_editor_property("inputs", ins)
+        for n_, (e, o) in pins.items(): link(e, c, n_, o)
+        return c
+    F1, F3 = X.CustomMaterialOutputType.CMOT_FLOAT1, X.CustomMaterialOutputType.CMOT_FLOAT3
     tile = scalar("Tile", 400. if world else 1., 200); D0, N0 = EAL.load_asset(T + "/T_Plaster_D"), EAL.load_asset(T + "/T_Plaster_N")
     normal = node(X.MaterialExpressionVertexNormalWS, -1200, 900)
     if world:
@@ -66,7 +77,7 @@ def material(name, world, kind=""):
         head = "float3 q=P/T; float3 w=pow(abs(N),6); w/=(w.x+w.y+w.z);\n"
         s = lambda uv: "Texture2DSample(Tex,TexSampler,%s)" % uv
         uv = ("float2(q.y,-q.z)", "float2(q.x,-q.z)", "q.xy")
-        d = tri("TexD", D0, X.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, head + "return %s*w.x+%s*w.y+%s*w.z;" % tuple(map(s, uv)), X.CustomMaterialOutputType.CMOT_FLOAT4, 300)
+        d = tri("TexD", D0, X.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, head + "float4 c=%s*w.x+%s*w.y+%s*w.z;\n// The same texture again, many times larger, so walls and roads do not repeat.\nfloat2 g=w.z>.5?q.xy:float2(q.x+q.y,-q.z); float3 b=Texture2DSample(Tex,TexSampler,g*.119).rgb*Texture2DSample(Tex,TexSampler,g.yx*.031+.37).rgb*4;\nc.rgb*=lerp(1,clamp(dot(b,.333),.35,1.7),.55); return c;" % tuple(map(s, uv)), X.CustomMaterialOutputType.CMOT_FLOAT4, 300)
         n = tri("TexN", N0, X.MaterialSamplerType.SAMPLERTYPE_NORMAL, head + "float2 a=%s.xy*2-1,b=%s.xy*2-1,c=%s.xy*2-1;\nreturn normalize(N+w.x*float3(0,a.x,-a.y)+w.y*float3(b.x,0,-b.y)+w.z*float3(c.x,c.y,0));" % tuple(map(s, uv)), X.CustomMaterialOutputType.CMOT_FLOAT3, 600)
         m.set_editor_property("tangent_space_normal", False)
         rgb = node(X.MaterialExpressionComponentMask, -600, 300, r=True, g=True, b=True, a=False); link(d, rgb, "")
@@ -82,15 +93,89 @@ def material(name, world, kind=""):
     up = node(X.MaterialExpressionComponentMask, -1000, 900, r=False, g=False, b=True, a=False); link(normal, up, "")
     sat = node(X.MaterialExpressionSaturate, -800, 900); link(mul(up, scalar("Dust", 0., 1000), -900, 950), sat, "")
     dusty = node(X.MaterialExpressionLinearInterpolate, -200, 100); link(base, dusty, "A"); link(node(X.MaterialExpressionConstant3Vector, -500, 800, constant=X.LinearColor(.30, .185, .105, 1)), dusty, "B"); link(sat, dusty, "Alpha")
+    rough = mul(al, scalar("Rough", 1., 400), -300, 400, oa=pins[1]); out_n = n
+    if not kind:  # rain and snow: per instance (9 and 10), or from the vertex colour on the road
+        vc = node(X.MaterialExpressionVertexColor, -900, 1200); vw = scalar("VertexWeather", 0., 1300); ip = [node(X.MaterialExpressionPerInstanceCustomData, -900, 1400 + 100 * k, data_index=9 + k, const_default_value=0.) for k in range(2)]
+        wx = custom("return float3(lerp(I,V.r,W),lerp(J,V.g,W),0);", F3, 1200, V=(vc, ""), W=(vw, ""), I=(ip[0], ""), J=(ip[1], ""))
+        pos2 = node(X.MaterialExpressionWorldPosition, -900, 1650)
+        # x = snow cover, y = standing water, z = damp
+        k = custom("float2 p=P.xy/100; float a=sin(p.x*.61+sin(p.y*.37)*1.9)*sin(p.y*.53+sin(p.x*.29)*2.3); a=a*.5+.5; float b=sin(p.x*2.3+a*4)*sin(p.y*1.9-a*3)*.5+.5; float h=a*.7+b*.3;\nfloat s=smoothstep(.25,.65,X.y*1.12-h*.55+T.r*.36)*smoothstep(.30,.75,U); float w=X.x*smoothstep(.52,.70,h)*step(.85,U)*(1-s); return float3(s,w,X.x*(1-s));", F3, 1200, P=(pos2, ""), X=(wx, ""), T=(rgb, pins[0]), U=(up, ""))
+        dusty = custom("return lerp(C*(1-.42*K.z)*(1-.35*K.y),float3(.66,.715,.79)*(.72+.5*C.g/(C.g+.12)),K.x);", F3, 100, C=(dusty, ""), K=(k, ""))
+        rough = custom("return lerp(lerp(lerp(R,min(R,.34),K.z*.8),.045,K.y),.78,K.x);", F1, 400, R=(rough, ""), K=(k, ""))
+        flat = (normal, "") if world else (node(X.MaterialExpressionConstant3Vector, -400, 800, constant=X.LinearColor(0, 0, 1, 1)), "")
+        out_n = custom("return normalize(lerp(N,F,max(K.y*.95,K.x*.6)));", F3, 600, N=(n, "" if world else "RGB"), F=flat, K=(k, ""))
     MEL.connect_material_property(dusty, "", X.MaterialProperty.MP_BASE_COLOR)
-    MEL.connect_material_property(mul(al, scalar("Rough", 1., 400), -300, 400, oa=pins[1]), "", X.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(rough, "", X.MaterialProperty.MP_ROUGHNESS)
     MEL.connect_material_property(scalar("Metallic", 0., 500), "", X.MaterialProperty.MP_METALLIC)
     glow = mul(color, scalar("Emissive", 0., 700), -300, 700)
     if kind == "lamp": glow = mul(glow, node(X.MaterialExpressionPerInstanceCustomData, -500, 850, data_index=0, const_default_value=0.), -150, 750)
     MEL.connect_material_property(glow, "", X.MaterialProperty.MP_EMISSIVE_COLOR)
-    MEL.connect_material_property(n, "", X.MaterialProperty.MP_NORMAL)
+    MEL.connect_material_property(out_n, "", X.MaterialProperty.MP_NORMAL)
     MEL.recompile_material(m); EAL.save_asset(p, False)
-material("M_Surface", True); material("M_Part", False); material("M_Person", False, "person"); material("M_Lamp", False, "lamp")
+material("M_Surface", True); material("M_Part", False); material("M_Lamp", False, "lamp")
+# People: one mesh each, bent at the joints in the vertex shader. Bones and weights sit in spare UV channels (see Tools/people_body.py), the pose in per-instance data (see UpdateCrowd).
+POSE = """struct F{ float3 R(float3 q,float3 v){precise float w=sqrt(saturate(1-dot(q,q))); precise float3 a=cross(q,v)+w*v; precise float3 e=v+2*cross(q,a); return e;} float3 K(float a,float3 v){precise float s=sin(a), c=cos(a); precise float3 e=float3(v.x*c-v.z*s,v.y,v.x*s+v.z*c); return e;} } f;
+precise float3 Pel=float3(0,H.x,H.y), n=NRM, no=0; precise float3 o=0; float b[3]={round(A.x),round(A.y),round(B.x)}, w[3]={C.x,C.y,1-C.x-C.y};
+for(int i=0;i<3;i++){ if(w[i]<.004) continue; int k=(int)b[i]; precise float3 q=P; float3 m=n;
+ if(k==0) q=P-float3(0,0,88)+Pel;
+ else if(k==1){ q=Pel+f.R(Ch,P-float3(0,0,88)); m=f.R(Ch,n); }
+ else if(k==2){ q=Pel+f.R(Ch,float3(0,0,58))+f.R(Hd,P-float3(0,0,146)); m=f.R(Hd,n); }
+ else if(k<7){ bool r=k>4; float s=r?SY:-SY; float3 U=r?UR:UL, L=r?LR:LL; float3 S=Pel+f.R(Ch,float3(0,s,51)); bool up=(k==3||k==5);
+  q=up?S+f.R(U,P-float3(0,s,139)):S+f.R(U,float3(0,0,-29))+f.R(L,P-float3(0,s,110)); m=f.R(up?U:L,n); }
+ else { bool r=k>9; float s=r?9.2:-9.2; float3 G=r?GR:GL; float3 T=Pel+float3(0,s,-1); int j=(k-7)%3;
+  if(j==0){ q=T+f.K(G.x,P-float3(0,s,87)); m=f.K(G.x,n); } else { float3 N=T+f.K(G.x,float3(0,0,-41));
+   if(j==1){ q=N+f.K(G.y,P-float3(0,s,46)); m=f.K(G.y,n); } else { float3 E=N+f.K(G.y,float3(0,0,-38)); float a=r?.105:-.105; float3 d=P-float3(0,s,8); d=float3(d.x*cos(a)-d.y*sin(a),d.x*sin(a)+d.y*cos(a),d.z); q=E+f.K(G.z,d); m=f.K(G.z,n); } } }
+ o+=w[i]*(q-P); no+=w[i]*m; }
+"""
+def human(name, kind):
+    X = unreal; p = MA + "/" + name; MP = X.MaterialProperty; C = X.CustomMaterialOutputType; ST = X.MaterialSamplerType
+    if EAL.does_asset_exist(p): EAL.delete_asset(p)
+    m = tools.create_asset(name, MA, X.Material, X.MaterialFactoryNew()); m.set_editor_property("used_with_instanced_static_meshes", True); m.set_editor_property("tangent_space_normal", False)
+    if kind == "photo": m.set_editor_property("blend_mode", X.BlendMode.BLEND_MASKED); m.set_editor_property("two_sided", True); m.set_editor_property("opacity_mask_clip_value", .4)
+    if kind == "cloth": m.set_editor_property("two_sided", True)
+    if kind == "skin": m.set_editor_property("shading_model", X.MaterialShadingModel.MSM_SUBSURFACE_PROFILE); m.set_editor_property("subsurface_profile", EAL.load_asset(MA + "/SSP_Skin"))
+    def node(c, **k):
+        e = MEL.create_material_expression(m, c, -600, 0)
+        for a, v in k.items(): e.set_editor_property(a, v)
+        return e
+    def link(a, b, pin="", out=""): assert MEL.connect_material_expressions(a, out, b, pin), (name, pin, out)
+    def cust(code, ot, **pins):
+        c = node(X.MaterialExpressionCustom, code=code, output_type=ot); ins = []
+        for n in pins: i = X.CustomInput(); i.set_editor_property("input_name", n); ins.append(i)
+        c.set_editor_property("inputs", ins)
+        for n, e in pins.items(): link(e[0] if isinstance(e, tuple) else e, c, n, e[1] if isinstance(e, tuple) else "")
+        return c
+    data = lambda i: node(X.MaterialExpressionPerInstanceCustomData3Vector, data_index=i, const_default_value=X.LinearColor(.2, .12, .07, 1) if i < 9 else X.LinearColor(0, 0, 0, 0))
+    scal = lambda n, v: node(X.MaterialExpressionScalarParameter, parameter_name=n, default_value=v); uv = lambda i: node(X.MaterialExpressionTextureCoordinate, coordinate_index=i)
+    def world(e, pos=False): x = node(X.MaterialExpressionTransform, transform_source_type=X.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_INSTANCE, transform_type=X.MaterialVectorCoordTransform.TRANSFORM_WORLD); link(e, x); return x
+    nrm = node(X.MaterialExpressionTransform, transform_source_type=X.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD, transform_type=X.MaterialVectorCoordTransform.TRANSFORM_INSTANCE); link(node(X.MaterialExpressionVertexNormalWS), nrm)
+    pins = dict(P=node(X.MaterialExpressionLocalPosition), NRM=nrm, A=uv(1), B=uv(2), C=uv(3), SY=scal("ShoulderY", 18.), H=data(9), Ch=data(12), Hd=data(15), GL=data(18), GR=data(21), UL=data(24), LL=data(27), UR=data(30), LR=data(33))
+    on = scal("Skinned", 1.)
+    axis = lambda x, y, z: world(node(X.MaterialExpressionConstant3Vector, constant=X.LinearColor(x, y, z, 0)))  # exact sums throughout: the depth and colour passes must agree to the last bit
+    move = cust(POSE + "precise float3 r=(o.x*IX+o.y*IY+o.z*IZ)*W; r=round(r*256)/256; return r;", C.CMOT_FLOAT3, IX=axis(1, 0, 0), IY=axis(0, 1, 0), IZ=axis(0, 0, 1), W=on, **pins); MEL.connect_material_property(move, "", MP.MP_WORLD_POSITION_OFFSET)
+    bent = cust("return normalize(lerp(N,V,W));", C.CMOT_FLOAT3, V=world(cust(POSE + "return normalize(no+1e-5);", C.CMOT_FLOAT3, **pins)), N=node(X.MaterialExpressionVertexNormalWS), W=on)
+    vi = node(X.MaterialExpressionVertexInterpolator); link(bent, vi)
+    tuv = cust("return U*T;", C.CMOT_FLOAT2, U=uv(0), T=scal("Tile", 1.)); smp = lambda n, d, s, u, k=None: node(X.MaterialExpressionTextureSampleParameter2D, parameter_name=n, texture=EAL.load_asset(T + "/" + d), sampler_type=s)
+    D = smp("TexD", "T_Eye_P" if kind == "photo" else "T_Cloth_D", ST.SAMPLERTYPE_COLOR if kind == "photo" else ST.SAMPLERTYPE_LINEAR_COLOR, tuv); link(tuv, D, "UVs"); flat = cust("return normalize(N)*(F?1:-1);" if False else "return normalize(N);", C.CMOT_FLOAT3, N=vi)
+    if kind == "photo":
+        col = cust("return saturate(C*Lift)*lerp(1,.72,Hair)*lerp(1,.80+.55*R,Hair);", C.CMOT_FLOAT3, C=(D, "RGB"), Hair=scal("Hair", 0.), Lift=scal("Lift", 1.), R=node(X.MaterialExpressionPerInstanceRandom)); MEL.connect_material_property(col, "", MP.MP_BASE_COLOR); # strands thin out softly instead of ending in a hard edge
+        soft = cust("float2 p=Parameters.SvPosition.xy+5.588238*(View.StateFrameIndexMod8); float d=frac(52.9829189*frac(dot(p,float2(.06711056,.00583715)))); return A+(d-.5)*.7*S;", C.CMOT_FLOAT1, A=(D, "A"), S=scal("Soften", 1.)); MEL.connect_material_property(soft, "", MP.MP_OPACITY_MASK); MEL.connect_material_property(scal("Rough", .6), "", MP.MP_ROUGHNESS); MEL.connect_material_property(scal("Spec", .5), "", MP.MP_SPECULAR); MEL.connect_material_property(flat, "", MP.MP_NORMAL)
+    else:
+        Nn = smp("TexN", "T_Cloth_N", ST.SAMPLERTYPE_NORMAL, tuv); link(tuv, Nn, "UVs"); fuv = cust("return U*T;", C.CMOT_FLOAT2, U=uv(0), T=scal("FineTile", 30.)); Fn = node(X.MaterialExpressionTextureSampleParameter2D, parameter_name="TexFine", texture=EAL.load_asset(T + "/" + ("T_Pores_N" if kind == "skin" else "T_Cloth_N")), sampler_type=ST.SAMPLERTYPE_NORMAL); link(fuv, Fn, "UVs")
+        nor = cust("float3 g=normalize(N), dx=ddx(P), dy=ddy(P); float2 ux=ddx(U), uy=ddy(U); float3 px=cross(dy,g), py=cross(g,dx); float3 t=px*ux.x+py*uy.x, b=px*ux.y+py*uy.y; float q=rsqrt(max(max(dot(t,t),dot(b,b)),1e-20)); float2 s=M.xy*Bump+Fi.xy*Fine; float h=sign(dot(cross(dx,dy),g)); return normalize(g+(t*s.x+b*s.y)*q*h);", C.CMOT_FLOAT3, N=vi, P=node(X.MaterialExpressionWorldPosition), U=uv(0), M=(Nn, "RGB"), Fi=(Fn, "RGB"), Bump=scal("Bump", 1.), Fine=scal("Fine", .35 if kind == "skin" else .25))
+        MEL.connect_material_property(nor, "", MP.MP_NORMAL); tint = node(X.MaterialExpressionVectorParameter, parameter_name="Color", default_value=X.LinearColor(1, 1, 1, 1))
+        base = cust("float r=round(B.y); float3 c=Sk>.5||abs(r-2)<.5?C2:r<.5?C0:r<1.5?C1:float3(1,1,1); return c*K*T*2;", C.CMOT_FLOAT3, B=uv(2), C0=data(0), C1=data(3), C2=data(6), K=tint, T=(D, "RGB"), Sk=scal("IsSkin", 1. if kind == "skin" else 0.))
+        if kind == "cloth": base = cust("float u=saturate(N.z*Dust); return lerp(C,float3(.30,.185,.105),u);", C.CMOT_FLOAT3, N=nor, Dust=scal("Dust", .15), C=base)
+        MEL.connect_material_property(base, "", MP.MP_BASE_COLOR); MEL.connect_material_property(cust("return saturate(A*R);", C.CMOT_FLOAT1, A=(D, "A"), R=scal("Rough", 1.)), "", MP.MP_ROUGHNESS)
+        MEL.connect_material_property(scal("Spec", .42 if kind == "skin" else .3), "", MP.MP_SPECULAR)
+        if kind == "skin": MEL.connect_material_property(scal("Soft", 1.), "", MP.MP_OPACITY)
+    MEL.recompile_material(m); EAL.save_asset(p, False)
+def skin_profile():
+    p = MA + "/SSP_Skin"
+    if EAL.does_asset_exist(p): EAL.delete_asset(p)
+    a = tools.create_asset("SSP_Skin", MA, unreal.SubsurfaceProfile, unreal.SubsurfaceProfileFactory()); s = a.get_editor_property("settings")
+    s.set_editor_property("mean_free_path_distance", .35); s.set_editor_property("surface_albedo", unreal.LinearColor(.62, .42, .32, 1)); s.set_editor_property("extinction_scale", 3.); s.set_editor_property("transmission_tint_color", unreal.LinearColor(.25, .10, .06, 1)); a.set_editor_property("settings", s); EAL.save_asset(p, False)
+skin_profile(); human("M_Person", "cloth"); human("M_Skin", "skin"); human("M_PersonPhoto", "photo")
 def beam():
     p = MA + "/M_Beam"; X = unreal
     if EAL.does_asset_exist(p): EAL.delete_asset(p)
@@ -106,7 +191,65 @@ def beam():
     c.set_editor_property("inputs", ins)
     for e, k in ((uv, "UV"), (s, "S"), (nw, "N"), (cv, "V")): assert MEL.connect_material_expressions(e, "", c, k)
     MEL.connect_material_property(c, "", X.MaterialProperty.MP_EMISSIVE_COLOR); MEL.recompile_material(m); EAL.save_asset(p, False)
+def photo():
+    p = MA + "/M_Photo"; X = unreal
+    if EAL.does_asset_exist(p): EAL.delete_asset(p)
+    m = tools.create_asset("M_Photo", MA, X.Material, X.MaterialFactoryNew())
+    for k, v in dict(blend_mode=X.BlendMode.BLEND_MASKED, two_sided=True, opacity_mask_clip_value=.4, used_with_instanced_static_meshes=True).items(): m.set_editor_property(k, v)
+    t = MEL.create_material_expression(m, X.MaterialExpressionTextureSampleParameter2D, -700, 0); t.set_editor_property("parameter_name", "TexD"); t.set_editor_property("texture", EAL.load_asset(T + "/T_Eye_P")); t.set_editor_property("sampler_type", X.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    r = MEL.create_material_expression(m, X.MaterialExpressionScalarParameter, -700, 300); r.set_editor_property("parameter_name", "Rough"); r.set_editor_property("default_value", .6)
+    MEL.connect_material_property(t, "RGB", X.MaterialProperty.MP_BASE_COLOR); MEL.connect_material_property(t, "A", X.MaterialProperty.MP_OPACITY_MASK); MEL.connect_material_property(r, "", X.MaterialProperty.MP_ROUGHNESS)
+    MEL.recompile_material(m); EAL.save_asset(p, False)
+def shader(name, props, code, out, pins, wpo=None, wpins=None, extra=None):
+    """A material that is one custom node, or two when it also moves its vertices. Pins: name -> number, colour or node class."""
+    p = MA + "/" + name; X = unreal; C = X.CustomMaterialOutputType
+    if EAL.does_asset_exist(p): EAL.delete_asset(p)
+    m = tools.create_asset(name, MA, X.Material, X.MaterialFactoryNew())
+    for k, v in props.items(): m.set_editor_property(k, v)
+    made = {}
+    def get(n, v):
+        if n not in made:
+            if isinstance(v, float): e = MEL.create_material_expression(m, X.MaterialExpressionScalarParameter, -900, 100 * len(made)); e.set_editor_property("parameter_name", n); e.set_editor_property("default_value", v)
+            elif isinstance(v, X.LinearColor): e = MEL.create_material_expression(m, X.MaterialExpressionVectorParameter, -900, 100 * len(made)); e.set_editor_property("parameter_name", n); e.set_editor_property("default_value", v)
+            elif isinstance(v, str): e = MEL.create_material_expression(m, X.MaterialExpressionTextureObjectParameter, -900, 100 * len(made)); e.set_editor_property("parameter_name", n); e.set_editor_property("texture", EAL.load_asset(T + "/" + v)); e.set_editor_property("sampler_type", X.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+            elif isinstance(v, int): e = MEL.create_material_expression(m, X.MaterialExpressionPerInstanceCustomData, -900, 100 * len(made)); e.set_editor_property("data_index", v)
+            else: e = MEL.create_material_expression(m, v, -900, 100 * len(made))
+            made[n] = e
+        return made[n]
+    def cust(code, ps, kind_):
+        c = MEL.create_material_expression(m, X.MaterialExpressionCustom, -300, 0); c.set_editor_property("code", code); c.set_editor_property("output_type", kind_); ins = []
+        for n in ps: i = X.CustomInput(); i.set_editor_property("input_name", n); ins.append(i)
+        c.set_editor_property("inputs", ins)
+        for n, v in ps.items(): assert MEL.connect_material_expressions(get(n, v), "", c, n), (name, n)
+        return c
+    c = cust(code, pins, C.CMOT_FLOAT4)
+    for mask, prop in out:
+        k = MEL.create_material_expression(m, X.MaterialExpressionComponentMask, 0, 0)
+        for ch in "rgba": k.set_editor_property(ch, ch in mask)
+        assert MEL.connect_material_expressions(c, "", k, ""); MEL.connect_material_property(k, "", prop)
+    if wpo: MEL.connect_material_property(cust(wpo, wpins, C.CMOT_FLOAT3), "", X.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    MEL.recompile_material(m); EAL.save_asset(p, False)
+X_ = unreal; MP = X_.MaterialProperty; LC = X_.LinearColor; UVn, WP, TM = X_.MaterialExpressionTextureCoordinate, X_.MaterialExpressionWorldPosition, X_.MaterialExpressionTime
+GLOW = dict(blend_mode=X_.BlendMode.BLEND_TRANSLUCENT, shading_model=X_.MaterialShadingModel.MSM_UNLIT, two_sided=True)
+# Clouds on a dome that travels with the camera
+shader("M_Clouds", GLOW, "float3 d=normalize(P-Cam); float2 u=d.xy/(max(d.z,0)+.16); float2 w=Wind.xy*T;\nfloat a=Texture2DSample(TexD,TexDSampler,u*.085+w).r, b=Texture2DSample(TexD,TexDSampler,u*.23+w*1.7+.4).r; float n=a*.72+b*.28;\nfloat k=smoothstep(1-Cover,1-Cover+.26,n); float thick=saturate((n-(1-Cover))*2.6);\nreturn float4(lerp(Lit.rgb,Shade.rgb,thick)*(.85+.3*b),k*saturate(d.z*5-.12)*Opacity);",
+    [("rgb", MP.MP_EMISSIVE_COLOR), ("a", MP.MP_OPACITY)], dict(P=WP, Cam=LC(), Wind=LC(.004, .002, 0, 0), T=TM, TexD="T_Clouds_D", Cover=.55, Opacity=.9, Lit=LC(.8, .6, .45, 1), Shade=LC(.3, .22, .18, 1)))
+# Rain, snow and flying scraps: one mesh of specks, all movement on the graphics card
+shader("M_Weather", GLOW, "float2 q=UV.xy*2-1; float drop=saturate(1-abs(q.x))*saturate(1.2-abs(q.y)); float flake=smoothstep(1,.35,length(q)); float a=Round>1.5?1:lerp(drop,flake,saturate(Round));\nreturn float4(Color.rgb,a*Opacity);",
+    [("rgb", MP.MP_EMISSIVE_COLOR), ("a", MP.MP_OPACITY)], dict(UV=UVn, Color=LC(.7, .7, .7, 1), Opacity=.5, Round=0.),
+    "float3 L=P-Cam.xyz; float3 c=round(L/4)*4; float h=frac(sin(dot(c,float3(12.9898,78.233,37.719)))*43758.5453); float H=900;\nfloat3 r=(frac((c+Shift.xyz)/(2*H)+.5)-.5)*2*H; r+=Swirl*float3(sin(T*1.7+h*41),cos(T*1.3+h*67),.35*sin(T*1.1+h*23)); float d=length(r); float3 v=-r/max(d,1);\nfloat3 a=Axis.xyz; float w=Width; if(Tumble>0){ float s=T*(5+6*frac(h*13)); a=normalize(float3(sin(s+h*9),cos(s*.7),sin(s*.9+h*5)))*length(Axis.xyz); w*=.25+.75*abs(sin(s*1.3)); }\nfloat3 side=normalize(cross(a,v)+1e-4); float k=(h<Amount?1:0)*(.55+.9*frac(h*71.7))*saturate(d/140-.7);\nreturn r+(side*w*(UV.x-.5)+a*(UV.y-.5))*k-L;",
+    dict(P=WP, Cam=LC(), Shift=LC(), Axis=LC(0, 0, 4, 0), T=TM, UV=UVn, Swirl=0., Width=2., Tumble=0., Amount=0.))
+# Smoke and dust: soft balls, strength and colour from the game
+shader("M_Puff", dict(GLOW, two_sided=False, used_with_instanced_static_meshes=True), "float e=saturate(dot(N,V)); float s=.75+.25*sin(P.x*.05+T)*sin(P.y*.06-T*.7)*sin(P.z*.05+T*1.3); return float4(float3(R,G,B)*(.8+.35*saturate(N.z)),saturate(A*e*e*s));",
+    [("rgb", MP.MP_EMISSIVE_COLOR), ("a", MP.MP_OPACITY)], dict(P=WP, T=TM, N=X_.MaterialExpressionPixelNormalWS, V=X_.MaterialExpressionCameraVectorWS, A=0, R=1, G=2, B=3))
+# Cloth streaming in the wind from its edge at x = 0
+shader("M_Flag", dict(two_sided=True, used_with_instanced_static_meshes=True), "float3 t=Texture2DSample(TexD,TexDSampler,UV*float2(2,2)).rgb*2; float3 c=R<.3?float3(.42,.045,.03):R<.5?float3(.46,.28,.08):R<.7?float3(.08,.19,.20):R<.85?float3(.50,.44,.34):float3(.12,.16,.26); float f=sin(UV.x*8-T*Speed+R*40); return float4(c*t*(.8+.28*f*UV.x)*(UV.y>.82?.55:1),.95);",
+    [("rgb", MP.MP_BASE_COLOR), ("a", MP.MP_ROUGHNESS)], dict(TexD="T_Cloth_D", UV=UVn, T=TM, Speed=9., R=X_.MaterialExpressionPerInstanceRandom),
+    "float u=UV.x; float a=sin(u*8-T*Speed+R*40)*.6+sin(u*13-T*Speed*1.37+UV.y*3+R*17)*.4; return float3(-Side.y,Side.x,0)*a*u*34+float3(0,0,cos(u*6-T*Speed*.8+R*9)*u*16-u*u*30);",
+    dict(UV=UVn, T=TM, Speed=9., R=X_.MaterialExpressionPerInstanceRandom, Side=LC(1, 0, 0, 0)))
+photo()
 beam()
-for old in ("SM_PersonBody", "SM_PersonLeg"):  # replaced by the jointed people
-    if EAL.does_asset_exist(M + "/" + old): EAL.delete_asset(M + "/" + old)
+OLD = ["SM_PersonBody", "SM_PersonLeg", "SM_PersonJacket", "SM_PersonRobe", "SM_PersonPorter", "SM_ArmUpper", "SM_ArmLower", "SM_LegUpper", "SM_LegLower", "SM_Foot", "SM_HandL", "SM_HandR", "SM_HandLFar", "SM_HandRFar", "SM_RiderCoat"] + ["SM_Head%s%s%s" % (a, b, c) for a in ("Jacket", "Robe", "Porter") for b in "AB" for c in ("", "Far")]
+for old in [M + "/" + n for n in OLD] + [T + "/" + n for n in ("T_BeardPorterA_P", "T_BeardRobeB_P", "T_BrowB_P")]:  # replaced by the whole people
+    if EAL.does_asset_exist(old): EAL.delete_asset(old)
 unreal.log("ART done")

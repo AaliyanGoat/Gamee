@@ -79,7 +79,7 @@ def flesh(caps, m, voxel=1.1, tris=1500):
     apply(o); d = o.modifiers.new("d", "DECIMATE"); d.ratio = min(1, tris / max(1, len(o.data.polygons) * 2)); apply(o)
     o.data.materials.clear(); o.data.materials.append(mat(m)); o["smooth"] = 180; parts.append(o); return o
 def apply(o):
-    dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); o.modifiers.clear(); o.data = me
+    dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg); o.modifiers.clear(); o.data = me
 def join(obs):
     for o in bpy.data.objects: o.select_set(o in obs)
     bpy.context.view_layer.objects.active = obs[0]
@@ -98,11 +98,13 @@ def finish(name, unit=None, tile=100., far=0):
         apply(o); ang = o.get("smooth", 40)
         for p in o.data.polygons: p.use_smooth = ang > 0
         if 0 < ang < 180: o.data.set_sharp_from_angle(angle=math.radians(ang))
-    o = join(parts); parts = []; me = o.data; o.name = name
+    corners = any("corners" in o for o in parts); o = join(parts); parts = []; me = o.data; o.name = name
     uv = (me.uv_layers[0] if me.uv_layers else me.uv_layers.new(name="UV")).data
     for p in me.polygons:
         ax = max(range(3), key=lambda i: abs(p.normal[i])); a, b = [(1, 2), (0, 2), (0, 1)][ax]
         for li in p.loop_indices: co = me.vertices[me.loops[li].vertex_index].co; uv[li].uv = (co[a] * 100 / tile, co[b] * 100 / tile)
+    if corners:
+        for i, q in enumerate(uv): q.uv = ((0, 0), (1, 0), (1, 1), (0, 1))[i % 4]
     if unit:
         lo = [min(v.co[i] for v in me.vertices) for i in range(3)]; hi = [max(v.co[i] for v in me.vertices) for i in range(3)]
         for v in me.vertices: v.co = V([(v.co[i] - (lo[i] + hi[i]) / 2) / (hi[i] - lo[i]) for i in range(3)])
@@ -214,62 +216,12 @@ def fork():  # pivot is the steering head at (72, Y, 0)
     arc((8, 0, -10), 37, 28, 165, 17, "Paint")
 fork(); finish("SM_BikeFork")
 
-# ------------------------------------------------------------------ faces
-# Heads are separate so they can turn. Their origin is the base of the neck, 146 cm up.
-NECK = 146.
-FACE_Z = [142, 146, 148.6, 150.2, 151, 151.7, 152.5, 153.3, 154, 154.5, 154.9, 155.25, 155.6, 156, 156.5, 157.1, 157.7, 158.2, 158.8, 159.6, 160.5, 161.4, 162.2, 162.9, 163.6, 164.3, 165, 165.8, 167, 169, 171.2, 173.2, 174.6, 175.3]
-FACE_Y = [0, .55, 1.1, 1.7, 2.4, 3.1, 3.8, 4.6, 5.5, 6.4]
-# height: front, back, half width
-SKULL = [(142, 5, -5.8, 5.7), (146, 4.4, -5.8, 5.2), (148.6, 4.7, -5.8, 5.1), (150.2, 6.3, -6, 5.2), (151, 7.9, -6.2, 5.3), (152.5, 8.6, -6.6, 5.7), (155.5, 8.7, -7.6, 6.4), (159, 8.7, -8.9, 7), (163, 8.5, -9.6, 7.35), (167, 8.8, -9.8, 7.5), (171.2, 7.4, -8.8, 6.7), (173.2, 5.7, -7.2, 5.4), (174.6, 3.4, -4.8, 3.5), (175.3, .8, -1.6, 1)]
-def skull(z, k):
-    for a, b in zip(SKULL, SKULL[1:]):
-        if a[0] <= z <= b[0]: u = (z - a[0]) / (b[0] - a[0]); return a[k] + (b[k] - a[k]) * u
-def hump(y, z, y0, z0, sy, sz): return math.exp(-((abs(y) - y0) / sy)**2 - ((z - z0) / sz)**2)
-def step(a, b, v): v = max(0, min(1, (v - a) / (b - a))); return v * v * (3 - 2 * v)
-def facepoint(z, y, side, fem, nose):
-    """A point on the head: side = 1 front half, -1 back half."""
-    jaw = 1 - (.10 if fem else 0) * (1 - step(155, 162, z)) * step(148, 151, z)
-    w = skull(z, 3) * jaw; y = max(-w, min(w, y)); r = (1 - (abs(y) / w)**2.25)**(1 / 2.25)
-    if side < 0: return V((-1 + (skull(z, 2) + 1) * r, y, z))
-    x = -1 + (skull(z, 1) + 1) * r
-    n = step(165.2, 159.4, z) * 2.7 * step(157.4, 158.9, z) * nose + .35 * hump(0, z, 0, 164, 1, 1.6)
-    x += n * math.exp(-(y / (.75 + .55 * step(163, 159, z)))**2)
-    x += hump(y, z, 1.45, 158.9, .55, .75) * .9 * nose
-    x -= hump(y, z, 3.1, 163.2, 1.75, 1.25) * 1.5
-    x += hump(y, z, 2.9, 165.5, 2.1, .8) * (.25 if fem else .85) + hump(y, z, 4.7, 160.2, 1.5, 1.7) * (.7 if fem else .5)
-    full = 1.35 if fem else 1
-    x += (hump(y, z, .5, 156.25, 1.7, .5) * .65 + hump(y, z, 0, 154.75, 1.7, .55) * .75) * full - hump(y, z, 0, 155.5, 2.5, .28) * .55 - hump(y, z, 0, 153.6, 1.8, .5) * .3
-    x += hump(y, z, 0, 152.1, 1.9, 1) * (.4 if fem else .9)
-    return V((x, y, z))
-def facegrid(fem, nose, zs, ys):
-    G = []
-    for z in zs:
-        w = skull(z, 3); f = min(1, w / 7.4); row = [(y * f, 1) for y in ys] + [(w * .97, 1), (w * 2, 1), (w * .9, -1), (w * .62, -1), (w * .3, -1)]
-        G.append([facepoint(z, y, s, fem, nose) for y, s in row] + [facepoint(z, 0, -1, fem, nose)] + [facepoint(z, -y, s, fem, nose) for y, s in reversed(row[1:])])
-    return G
-def cover(fem, m, amount, zs=None, ys=(0, 1.1, 2.2, 3.3, 4.6, 5.8)):
-    """Hair, beards and head cloths: the head's own surface pushed outwards where amount(p) > 0 and sunk below it elsewhere, so edges are smooth."""
-    G = facegrid(fem, 0, zs or FACE_Z[1::2] + [175.3], ys); out = []
-    for row in G:
-        c = V((-1, 0, min(row[0].z, 167)))
-        for i, p in enumerate(row):
-            d = (p - c); d = d.normalized() if d.length > .1 else V((0, 0, 1)); a = max(-.9, amount(p)); out.append(a); row[i] = p + d * a
-    o = loft(G, m, angle=180); n = len(G[0]); bm = bmesh.new(); bm.from_mesh(o.data); bm.faces.ensure_lookup_table()
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if all(out[v.index] <= -.6 for v in f.verts)], context="FACES"); bm.to_mesh(o.data); bm.free(); return o
-
 # ------------------------------------------------------------------ rider, pivot (-22, Y, 42)
 def rider():
-    flesh([((0, 0, 4), 15, (3, 0, 22), 15.5), ((3, 0, 22), 15.5, (9, 0, 42), 16.5), ((9, -13, 47), 8.5, (9, 13, 47), 8.5), ((8, -8, 34), 13, (8, 8, 34), 13), ((10, 0, 50), 8, (12, 0, 58), 6.5)] +
-          [c for s in (-1, 1) for c in (((9, 17 * s, 48), 7.6, (24, 27 * s, 34), 6.2), ((24, 27 * s, 34), 6.2, (47, 34 * s, 25), 4.6))], "Jacket", 1.2, 2600)
     for s in (-1, 1):
         flesh([((49, 35 * s, 24.5), 4.4, (54, 37 * s, 23.5), 4.6), ((44, 33 * s, 26), 5.4, (48, 34 * s, 25), 5)], "Leather", .8, 500)
-        flesh([((0, 9 * s, 0), 10.5, (34, 19 * s, -4), 8), ((34, 19 * s, -4), 8, (22, 21 * s, -34), 5.8)], "Trousers", 1.1, 1000)
-        flesh([((25, 21 * s, -26), 6.8, (20, 21 * s, -48), 5.8), ((20, 21 * s, -52), 5.2, (38, 22 * s, -54), 4.4)], "Leather", .9, 700)
-        box((28, 21.5 * s, -58), (28, 10, 2.4), "Dark", .8); lathe((23.5, 21 * s, -30), (.2, 0, 1), [(0, 7.2), (2.4, 7.2)], "Dark", 14)
-        lathe((34, 19 * s, -4), (1, 0, .2), [(4, 7.5), (8.5, 5.5), (9.5, 2)], "Leather", 14)
     flesh([((8, 0, 49), 10.5, (12, 0, 57), 9.2), ((2, -8, 52), 6, (1, 8, 53), 6)], "Scarf", .9, 700)
     flesh([((-2, 7, 53), 4, (-14, 12, 50), 3), ((-14, 12, 50), 3, (-28, 11, 53), 3.4), ((-28, 11, 53), 3.4, (-42, 15, 49), 2.2)], "Scarf", .8, 400)
-    loft([[p + V((17, 0, -91)) for p in r] for r in facegrid(False, 1.05, FACE_Z, FACE_Y)], "Skin", angle=180)
     for s in (-1, 1):  # gloved fingers wrapped round the grips
         a, b = V((62.5, 32.5 * s, 23.9)), V((54, 41 * s, 20.9)); g = (b - a).normalized(); u = V((0, 0, 1)); u = (u - g * u.dot(g)).normalized(); w = g.cross(u); w = w if w.x > 0 else -w
         for k in range(4):
@@ -278,111 +230,95 @@ def rider():
     lathe((14.5, 0, 74), (-.12, 0, 1), [(-7, 12.8), (-3, 13.4), (2, 13.2), (7, 11), (10.5, 6.5), (11.8, 1)], "Helmet", 28, angle=70)
     lathe((14.5, 0, 74), (-.12, 0, 1), [(-7.6, 13.4), (-6, 13.6)], "Leather", 28); box((29, 0, 75.5), (9, 19, 1.6), "Leather", .7, (0, -14, 0))
     for s in (-1, 1): lathe((26, 5 * s, 72), (1, .25 * s, 0), [(-2, 4.6), (1.4, 4.6), (2, 3.6)], "Brass", 16); ball((27.6, 5.2 * s, 72), (2.4, 7, 7), "Glass", 12); box((15, 12.6 * s, 66), (6, 2, 12), "Leather", 1)
-    box((-3, -2, 30), (2, 5, 46), "Leather", .6, (24, -20, 0)); box((1, 0, 14), (33, 33, 4.5), "Leather", 1.4)
     box((-18, -14, 14), (12, 16, 15), "Canvas", 3, seg=3)
 rider(); finish("SM_Rider")
-def coat():  # trails back from the waist; origin at the hem of the jacket
-    rings = []
-    for i in range(9):
-        t = i / 8; w = 17 + 9 * t; x = -46 * t; z = -4 * t
-        top = [(x, w * (j / 6 - 1), z + 1.8 * math.sin(j * 1.35 + t * 5) * (.3 + t) - 7 * abs(j / 6 - 1)**3) for j in range(13)]
-        rings.append(top + [(a, b, c - 1.1) for a, b, c in reversed(top)])
-    loft(rings, "Jacket", angle=80)
-coat(); finish("SM_RiderCoat")
 
-# ------------------------------------------------------------------ crowd: jointed people, each part's origin is its joint
-# Joint heights: hip 88, knee 47, ankle 9, shoulder 140 (19 to each side), elbow 111. Main, Trousers and Skin are coloured per person in game.
-def head(kind):
-    fem = kind in ("RobeA", "JacketB", "PorterB"); nose = {"JacketA": 1.05, "RobeA": .72, "PorterA": 1.2, "JacketB": .8, "RobeB": 1.15, "PorterB": .75}[kind]
-    hair = {"JacketA": "HairBrown", "PorterA": "HairGrey", "JacketB": "HairBrown"}.get(kind, "HairDark")
-    o = loft(facegrid(fem, nose, FACE_Z, FACE_Y), "Skin", angle=180)
-    o.data.materials.append(mat("Lips"))
-    for p in o.data.polygons:
-        c = p.center * 100; z, y = c.z, abs(c.y)
-        if c.x > 5 and y < 2.35 - abs(z - 155.5) * .75 and 154.2 < z < 156.75: p.material_index = 1
+# ------------------------------------------------------------------ sport bike: one seat, full fairing, cargo strapped to the tail
+def oval(x, w, zt, zb, e=.8, n=24, y=0):
+    """Cross-section across the bike."""
+    return [(x, y + w * math.copysign(abs(math.cos(a))**e, math.cos(a)), (zt + zb) / 2 + (zt - zb) / 2 * math.copysign(abs(math.sin(a))**e, math.sin(a))) for a in (2 * math.pi * j / n for j in range(n))]
+def sportwheel():
+    lathe((0, 0, 0), (0, 1, 0), [(-6.4, 23), (-8, 25.5), (-7.7, 28), (-5.6, 30.6), (-2.8, 31.8), (0, 32.1), (2.8, 31.8), (5.6, 30.6), (7.7, 28), (8, 25.5), (6.4, 23)], "Rubber", 48, cap=False, angle=60)
+    lathe((0, 0, 0), (0, 1, 0), [(-6.2, 24.4), (-6.6, 23.2), (-4, 21.4), (4, 21.4), (6.6, 23.2), (6.2, 24.4)], "Brass", 48, cap=False)
+    lathe((0, 0, 0), (0, 1, 0), [(-7, 2), (-6.8, 5), (-4, 5.6), (4, 5.6), (6.8, 5), (7, 2)], "Steel", 20)
+    for i in range(5):  # split spokes
+        for q in (-.13, .13):
+            a = 2 * math.pi * i / 5; b = a + q; tube([(4 * math.cos(a), 0, 4 * math.sin(a)), (12 * math.cos(a + q * .4), 0, 12 * math.sin(a + q * .4)), (22 * math.cos(b), 0, 22 * math.sin(b))], (2, 1.35), "Brass", 8)
     for s in (-1, 1):
-        ex = facepoint(163.2, 3.1, 1, fem, nose).x
-        ball((ex - .75, 3.1 * s, 163.2), (2.7, 2.9, 2.7), "EyeWhite", 10); ball((ex + .3, 3.05 * s, 163.25), (.8, 1.35, 1.4), "Iris", 8)
-        ball((ex - .72, 3.15 * s, 164.25), (3, 3.6, 1.7), "Skin", 10); ball((ex - .72, 3.15 * s, 162.05), (2.8, 3.4, 1.2), "Skin", 8)
-        if fem: tube([(ex + .55, 1.9 * s, 163.55), (ex + .82, 3.1 * s, 163.85), (ex + .15, 4.6 * s, 163.6)], .14, "HairDark", 4)
-        brow = [facepoint(q, y, 1, fem, nose) + V((.12, 0, 0)) for y, q in ((1.3, 165.3), (2.6, 166), (3.9, 166.1), (5.1, 165.3))]
-        tube([(p.x, p.y * s, p.z) for p in brow], (.26, .16) if fem else (.48, .26), hair, 5)
-        if kind != "RobeA": ball((-.6, 7.4 * s, 161.6), (3.3, 1.5, 5.6), "Skin", 10, 12); tube([(.7, 7.7 * s, 160.6), (1, 8.1 * s, 162.8), (-.3, 8.6 * s, 164.5), (-2.1, 8.6 * s, 163.6), (-2, 8.3 * s, 161.3), (-.7, 7.8 * s, 159.3)], .42, "Skin", 5)
-    line = lambda p: 170.2 if p.x > 4 else 170.2 - (4 - p.x) * 1.9  # hairline falls away behind the temples
-    locks = lambda p, low, front=1.6: min(p.z - line(p) if p.x > front - .6 else 9, p.z - low, max(front - p.x, p.z - 169.5)) * .7
-    def beard(p):
-        mouth = max(abs(p.y) - 2.4, abs(p.z - 155.4) - 1.4)
-        return min(.8 + 1. * step(154, 150.5, p.z), .75 * min(p.x + 1.6, p.z - 149.2, 160.4 - max(0, 4.8 - abs(p.y)) * .95 - p.z, mouth))
-    BZ, BY = [148.6, 150.2, 151, 152.2, 153.2, 154, 154.8, 155.6, 156.4, 157.2, 158, 159, 160, 161, 162], (0, .9, 1.8, 2.6, 3.4, 4.4, 5.6)
-    if kind == "JacketA": cover(fem, hair, lambda p: min(.7, locks(p, 154 if p.x < -3 else 158.5)))
-    if kind == "JacketB":  # hair tied back
-        cover(fem, hair, lambda p: min(1., locks(p, 152.5))); ball((-11.5, 0, 160), (6.5, 6.5, 6), hair, 12); tube([(-12, 0, 158), (-13.5, 1, 152), (-12.5, .5, 145)], (2.2, .8), hair, 7)
-    if kind in ("JacketA", "JacketB"):  # flat cap
-        lathe((-.6, 0, 169.2), (-.12, 0, 1), [(-1.6, 9.3), (-1.4, 10), (1.2, 10.1), (3, 11.2), (5, 10.6), (6.6, 7.6), (7.3, 2.5)], "Hat", 20)
-        loft([[(6.5 + d * math.cos(q) * 1. , 8.2 * math.sin(q), 168.6 - .9 * math.cos(q) * (d / 7) + h) for q in (math.pi * k / 10 - math.pi / 2 for k in range(11))] for d, h in ((3, 0), (7.6, -.4), (7.8, 0), (3, .7))], "Hat", angle=50)
-    if kind == "PorterA": cover(fem, hair, lambda p: min(.7, locks(p, 153.5)))
-    if kind in ("PorterA", "RobeB"): cover(fem, hair, beard, BZ, BY)
-    if kind in ("PorterA", "RobeB"):
-        for s in (-1, 1):
-            m = [facepoint(z, y, 1, fem, 0) + V((.45, 0, 0)) for y, z in ((.3, 157.5), (1.5, 157.2), (2.7, 156.2), (3.4, 154.7))]; tube([(p.x, p.y * s, p.z) for p in m], (.75, .4), hair, 6)
-    if kind == "PorterB":  # shoulder-length hair
-        cover(fem, hair, lambda p: min(1.1 + 1.2 * step(160, 148, p.z), locks(p, 141, 1.8) * 1.4))
-    if kind in ("PorterA", "PorterB"):
-        lathe((-.5, 0, 169.6), (-.08, 0, 1), [(-1.2, 18.6), (-.7, 19.4), (0, 19), (.9, 11), (1.2, 9.9), (6, 9.2), (8.4, 7.8), (9.2, 4)], "Hat", 24, angle=50); lathe((-.5, 0, 169.6), (-.08, 0, 1), [(1, 10.3), (3, 10.1), (3.1, 9.4)], "Leather", 24)
-    if kind == "RobeA":  # head cloth framing the face
-        def cloth(p):
-            edge = max(((p.y / 5.7)**2 + ((p.z - 160) / 9)**2 - 1) * 4, 150.8 - p.z) if p.x > 0 else 9
-            return min(1.5 + 2.6 * step(156, 147, p.z), edge)
-        cover(fem, "Scarf", cloth, None, (0, 1.5, 3, 4.2, 5.2, 6.2)); tube([facepoint(z, y, 1, fem, 0) + V((.6, 0, 0)) for y, z in ((-5.6, 158), (-5.5, 163), (-4.3, 167), (0, 169.2), (4.3, 167), (5.5, 163), (5.6, 158))], .8, "Scarf", 6)
-    if kind == "RobeB":  # wound turban
-        cover(fem, "Scarf", lambda p: min(1.9, p.z - 169), None, (0, 2.2, 4.4, 6))
-        for z, r, a, c in ((168.8, 9.3, 7, 2.3), (170.9, 9.6, -8, 2.4), (173, 8.8, 9, 2.4), (175, 6.6, -9, 2.4), (176.4, 3.4, 6, 2.2)):
-            loft([[V((-.8 + (r + c * .75 * math.cos(g)) * math.cos(q), (r + c * .75 * math.cos(g)) * .88 * math.sin(q), z + math.sin(q) * r * math.tan(math.radians(a)) + math.cos(q) + c * .72 * math.sin(g))) for g in (2 * math.pi * k / 8 for k in range(8))] for q in (2 * math.pi * n / 18 for n in range(18))], "Scarf", closed=True, angle=180)
-    for o in parts:  # to the neck joint
-        for v in o.data.vertices: v.co.z -= NECK / 100
-HEADS = ("JacketA", "RobeA", "PorterA", "JacketB", "RobeB", "PorterB")  # the order decides who gets which: every third fits the same clothes
-def hand(s):
-    """Relaxed hand hanging from the wrist: palm toward the body, thumb forward. s = 1 right, -1 left."""
-    rings = []
-    for z, x0, a, b in ((3.5, 0, 2.7, 2), (0, 0, 2.8, 1.9), (-2, .3, 3.5, 1.7), (-5, .2, 4.1, 1.6), (-8.2, 0, 4.2, 1.45), (-9.8, 0, 3.9, 1.1), (-10.3, 0, 3, .5)):
-        rings.append([V((x0 + a * math.cos(q) * (1 - .12 * abs(math.sin(q))), s * (b * math.sin(q) + (.35 * math.cos(q)**2 if z < -2 else 0)), z)) for q in (2 * math.pi * k / 12 for k in range(12))])
-    loft(rings, "Skin", angle=180)
-    def digit(p, segs, r, spread, start=0.):
-        p = V(p); a = math.radians(start); pts = [(p.copy(), r)]
-        for n, (l, bend) in enumerate(segs):
-            for h in (0, 1): a += math.radians(bend / 2); p = p + V((spread * math.cos(a), -s * math.sin(a), -math.cos(a))) * l / 2; pts.append((p.copy(), r * (1.03 if h == 1 and n < 2 else .92) * (1 - .1 * n)))
-        d = (pts[-1][0] - pts[-2][0]).normalized(); pts += [(p + d * r * .45, r * .55), (p + d * r * .6, r * .12)]; R = []
-        for n, (q, rr) in enumerate(pts):
-            d = (pts[min(n + 1, len(pts) - 1)][0] - pts[max(n - 1, 0)][0]).normalized(); u = V((1, 0, 0)); u = (u - d * u.dot(d)).normalized(); w = d.cross(u)
-            R.append([q + (u * math.cos(g) + w * math.sin(g)) * rr for g in (math.pi * k / 3 for k in range(6))])
-        loft(R, "Skin", angle=180)
-    for x, l, c, sp in ((3, 7.4, 9, .07), (1.05, 8.3, 13, .02), (-.95, 7.7, 17, -.03), (-2.85, 6.1, 21, -.09)): digit((x, 0, -8.9), ((l * .45, c), (l * .31, c * 1.9), (l * .24, c * 1.3)), .92 if x > -2 else .8, sp)
-    digit((2.2, -.5 * s, -2.2), ((4.4, 24), (3.2, -8), (2.5, 4)), 1.3, .42, 8)
-def torso(kind):
-    base = [((0, 0, 4), 14, (0, 0, 24), 12.5), ((0, 0, 24), 12.5, (1, 0, 42), 14), ((0, -13, 50), 7.2, (0, 13, 50), 7.2), ((1, -7, 38), 11, (1, 7, 38), 11), ((0, -7, 2), 11, (0, 7, 2), 11)]
-    if kind != "Robe":  # hem of the jacket over the hips
-        loft([[(a * math.cos(q), b * math.sin(q), z) for q in (math.pi * k / 9 for k in range(18))] for z, a, b in ((-15, 16.4, 18.6), (-15.5, 17.8, 20), (-8, 16.8, 19.2), (-1, 15, 17.9), (2.5, 13.8, 16.6), (3.5, 9, 11))], "Main", angle=80)
-    if kind == "Jacket":
-        flesh(base + [((0, 0, 2), 15.5, (0, 0, -8), 16.5)], "Main", 1.7, 520)
-        flesh([((0, 0, 52), 8.6, (2, 0, 57), 7.8)], "Scarf", 1.4, 110); loft([[(15.2 * math.cos(q) , 18.2 * math.sin(q), 5 + d) for q in (math.pi * j / 8 for j in range(16))] for d in (-2.4, 2.4)], "Leather")
-    if kind == "Robe":  # long coat and head cloth
-        flesh(base, "Main", 1.7, 420)
-        lathe((0, 0, 0), (0, 0, 1), [(-50, 31), (-49, 32.5), (-24, 26), (0, 20), (12, 15)], "Main", 16, angle=80)
-        flesh([((-1.5, 0, 59), 8.8, (-4, 0, 53), 10.5), ((0, -8, 53), 8, (0, 8, 53), 8)], "Scarf", 1.5, 220)
-        loft([[(14.6 * math.cos(q) , 17.4 * math.sin(q), 14 + d) for q in (math.pi * j / 8 for j in range(16))] for d in (-2.4, 2.4)], "Leather")
-    if kind == "Porter":  # wide hat and a load on the back
-        flesh(base, "Main", 1.7, 460)
-        flesh([((-21, -4, 22), 13, (-22, 3, 44), 12), ((-20, 5, 30), 11, (-20, -5, 50), 9)], "Canvas", 2, 200)
-        for s in (-1, 1): tube([(-12, 9 * s, 54), (3, 10 * s, 57), (13.5, 9 * s, 42), (8, 10 * s, 22), (-12, 10 * s, 14)], 1.5, "Leather", 5)
-        loft([[(15.2 * math.cos(q) , 18.2 * math.sin(q), 4 + d) for q in (math.pi * j / 8 for j in range(16))] for d in (-2.4, 2.4)], "Leather")
-for k in ("Jacket", "Robe", "Porter"): torso(k); finish("SM_Person" + k)
-for k in HEADS: head(k); finish("SM_Head" + k, far=620)
-hand(-1); finish("SM_HandL", far=90); hand(1); finish("SM_HandR", far=90)
-flesh([((0, 0, 0), 6.6, (0, 0, -16), 5.4), ((0, 0, -16), 5.4, (0, 0, -29), 4.6)], "Main", 1.2, 130); finish("SM_ArmUpper")
-flesh([((0, 0, 0), 4.7, (0, 0, -21), 3.7)], "Main", 1.1, 110); lathe((0, 0, -20), (0, 0, -1), [(-1.5, 4), (0, 4.6), (2.6, 4.5), (2.8, 3.6)], "Main", 12); finish("SM_ArmLower")
-flesh([((0, 0, 2), 9.2, (0, 0, -20), 7.8), ((0, 0, -20), 7.8, (0, 0, -41), 6.2)], "Trousers", 1.4, 170); finish("SM_LegUpper")
-flesh([((0, 0, 0), 6.3, (-1.5, 0, -14), 6.1), ((-1.5, 0, -14), 6.1, (0, 0, -36), 4.7)], "Trousers", 1.3, 150); finish("SM_LegLower")
-flesh([((0, 0, 2), 5.2, (-1, 0, -4), 5), ((-3, 0, -5), 4, (13, 0, -6), 3.6)], "Leather", 1.1, 130); box((4.5, 0, -8), (23, 7.4, 1.8), "Dark", .6, seg=1); finish("SM_Foot")
+        lathe((0, 5.4 * s, 0), (0, s, 0), [(0, 9), (0, 15), (.6, 15), (.6, 9)], "Chrome", 40, angle=20, cap=False)
+        for i in range(10): a = 2 * math.pi * i / 10; box((12 * math.cos(a), 6.1 * s, 12 * math.sin(a)), (1.3, .5, 1.3), "Dark", .1, seg=1)
+sportwheel(); finish("SM_SportWheel")
+def sportbody():
+    # nose and screen
+    loft([oval(104, 3, 47, 42), oval(101, 9, 52, 38), oval(94, 14, 58, 34), oval(82, 18.5, 65, 31), oval(66, 21, 69, 30), oval(50, 20, 66, 32), oval(44, 18, 62, 34)], "Paint", angle=70)
+    loft([[(x, y * w, z + h * (1 - (y / 1.)**2)) for y in (-1, -.75, -.5, -.25, 0, .25, .5, .75, 1)] + [(x, y * w * .93, z - 1 + h * (1 - y**2)) for y in (1, .75, .5, .25, 0, -.25, -.5, -.75, -1)] for x, w, z, h in ((88, 11, 60, 3), (78, 14.5, 63, 8), (66, 16, 66, 13), (54, 15.5, 69, 15))], "Glass", angle=70)
+    for s in (-1, 1):
+        ball((97.5, 7.2 * s, 47.5), (10, 11, 6.5), "Head", 18, 24); tube([(101, 2.4 * s, 46.5), (97, 12.6 * s, 50.5), (90, 15.4 * s, 53)], .8, "Dark", 6)
+        box((88, 13.6 * s, 38.5), (12, 6, 4), "Dark", 1.5, (0, 18, 0))
+        # side fairing sweeps down round the engine to a belly pan
+        top = [(66, 40), (50, 45), (32, 40), (12, 31), (-4, 20), (-14, 6)]; bot = [(56, 26), (43, 6), (34, -12), (16, -22), (-6, -23), (-24, -19)]
+        rings = []
+        for k, ((a, b), (c, d)) in enumerate(zip(top, bot)):
+            w = [18.5, 21, 22, 21, 18, 13.5][k]; r = []
+            for h in range(7): q = h / 6; r.append((a + (c - a) * q, s * (w - (q * 1.35)**3 * 5 + 2.2 * math.sin(q * math.pi)), b + (d - b) * q))
+            rings.append(r + [(x, y - s * 1.2, z) for x, y, z in reversed(r)])
+        loft(rings, "Paint", angle=50)
+        for k in range(3): box((22 - k * 11, 21.9 * s, 12 - k * 5), (8, 1.4, 3), "Dark", .6, (0, 24, 0))
+        tube([(58, 20.6 * s, 38), (36, 24.4 * s, 26), (10, 23.2 * s, 14), (-10, 17.8 * s, 4)], .9, "Brass", 6)
+        # frame spar and swingarm
+        tube([(48, 9 * s, 38), (24, 14 * s, 32), (-6, 14 * s, 20), (-20, 12 * s, 2)], 3.6, "Steel", 12)
+        tube([(-18, 11 * s, -4), (-44, 13 * s, -5), (-68, 11.5 * s, -10)], (4.4, 3.2), "Steel", 12); lathe((-68, 10 * s, -10), (0, s, 0), [(0, 4.4), (4.5, 4.4), (5, 3.2)], "Chrome", 14)
+        # footrest
+        tube([(-22, 12 * s, -6), (-24, 23 * s, -7)], 1.3, "Steel", 8); box((-20, 15 * s, 3), (12, 1.6, 18), "Steel", .7, (0, -22, 0))
+        box((-96, 9 * s, 50), (9, 1, 2), "Tail", .3)
+    # engine showing under the tank
+    box((14, 0, 2), (44, 27, 30), "Dark", 4, seg=3); box((-8, 0, 0), (22, 24, 26), "Steel", 4)
+    for k in range(6): box((24, 0, 10 + k * 2.8), (24, 32, 1.1), "Steel", .3, (0, -14, 0), seg=1)
+    for s in (-1, 1): lathe((-2, 12 * s, -4), (0, s, 0), [(0, 11), (4.5, 10.5), (6, 8.5), (6.4, 3)], "Chrome", 24)
+    loft([oval(42, 14, -8, -12), oval(30, 17, -17, -24), oval(4, 16, -19, -25), oval(-22, 11, -17, -21)], "Paint", angle=60)
+    # tank, seat, tail
+    loft([oval(52, 7, 54, 40), oval(46, 13, 60, 37), oval(34, 18.5, 64.5, 33), oval(18, 19.5, 63, 31), oval(4, 16, 57, 31), oval(-8, 11.5, 48, 32), oval(-15, 8, 43, 33)], "Paint", angle=70)
+    lathe((30, 0, 63.6), (-.06, 0, 1), [(0, 5.4), (1.6, 5.4), (2.2, 4.4)], "Chrome", 20)
+    loft([oval(0, 9, 45, 38), oval(-8, 13, 43.5, 36), oval(-22, 15.5, 43, 35), oval(-36, 15, 45, 36), oval(-46, 12, 49, 39)], "Leather", angle=80)
+    loft([oval(-34, 14, 43, 31), oval(-46, 14.5, 50, 35), oval(-62, 14, 55, 40), oval(-80, 11.5, 58, 46), oval(-95, 7.5, 59, 51), oval(-102, 3, 58, 54)], "Paint", angle=70)
+    box((-99, 0, 53.4), (5, 11, 3), "Tail", 1); tube([(-90, 0, 48), (-104, 0, 34), (-106, 0, 28)], 1.3, "Dark", 6); box((-107, 0, 26), (1.2, 17, 10), "Dark", .5, (0, 14, 0))
+    arc((-68, 0, -10), 35.5, 40, 150, 17, "Dark")
+    # exhaust along the right
+    tube([(34, 6, -12), (18, 9, -26), (-14, 14, -20), (-38, 18.5, -8)], 2.7, "Chrome", 12); lathe((-36, 18.3, -9), (-.93, .1, .36), [(0, 3), (3, 5.4), (6, 5.9), (36, 5.9), (39, 5), (39.5, 3.4), (37, 3.2)], "Steel", 22); lathe((-46, 19.4, -5.1), (-.93, .1, .36), [(0, 6.2), (2, 6.2)], "Brass", 22)
+    # crate on the tail
+    X, Z = -74, 60
+    box((X, 0, Z + .8), (44, 32, 1.8), "Wood", .4)
+    for z in (4.6, 11, 17.4):
+        for x in (X - 21, X + 21): box((x, 0, Z + z), (1.6, 32, 5.2), "Wood", .4)
+        for y in (-15.4, 15.4): box((X, y, Z + z), (43, 1.6, 5.2), "Wood", .4)
+    box((X, 0, Z + 3), (39, 28, 3.4), "Straw", 1)
+    for x in (X - 13, X, X + 13):
+        for y in (-7.5, 7.5): lathe((x, y, Z + 4), (0, 0, 1), [(0, 3.4), (3, 3.8), (6, 6), (11, 6.6), (16, 6.2), (20, 4), (25, 3.2), (26, 3.7)], "LampGlass", 16)
+    for x in (X - 9, X + 9): tube([(x, -16.8, Z - 7), (x, -17, Z + 20), (x, 0, Z + 31), (x, 17, Z + 20), (x, 16.8, Z - 7)], 1., "Leather", 6)
+sportbody(); finish("SM_SportBody")
+def sportfork():  # pivot at (72, 0, 0)
+    for s in (-1, 1):
+        tube([(8, 10 * s, -12), (0, 10 * s, 12)], 3.2, "Dark", 14); tube([(1, 10 * s, 10), (-12, 10 * s, 46)], 2.5, "Brass", 14)
+        lathe((8, 9 * s, -10), (0, s, 0), [(0, 4), (4, 3.4)], "Steel", 14); box((-3, 8.6 * s, -1), (6, 4, 11), "Brass", 1.4, (0, -28, 0))
+        tube([(-11, 10 * s, 43), (-13, 18 * s, 43.5), (-17, 25 * s, 42)], 1.6, "Dark", 10); tube([(-14, 19.5 * s, 43.4), (-19, 29 * s, 41)], 2.3, "Rubber", 12); tube([(-10, 17 * s, 43.6), (-11, 28 * s, 42)], .6, "Chrome", 6)
+    box((-6, 0, 30), (9, 25, 3.6), "Steel", 1.2, (0, 20, 0)); box((-12, 0, 46), (9, 25, 3.2), "Steel", 1.2, (0, 20, 0))
+    box((-9, 0, 52), (3, 16, 9), "Dark", 1, (0, -35, 0))
+    arc((8, 0, -10), 35, 20, 150, 15, "Paint")
+sportfork(); finish("SM_SportFork")
+def sportrider():  # pivot (-22, 0, 42): lies along the tank
+    for s in (-1, 1):
+        flesh([((72, 26 * s, 5), 4.4, (77, 25 * s, 2), 4.4), ((67, 27 * s, 9), 5.4, (71, 26 * s, 6), 5)], "Leather", .8, 500)
+        a, b = V((79.5, 21 * s, 1.2)), V((76.5, 28 * s, -.6)); g = (b - a).normalized(); u = V((0, 0, 1)); u = (u - g * u.dot(g)).normalized(); w = g.cross(u); w = w if w.x > 0 else -w
+        for k in range(4): c = a + (b - a) * (k / 3); tube([c + (u * math.sin(q) + w * math.cos(q)) * 3.1 for q in (math.radians(d) for d in (150, 105, 60, 15, -35, -80))], (1.35, 1.05), "Leather", 7)
+    flesh([((41, 0, 42), 9.2, (47, 0, 49), 8.6)], "Scarf", .9, 500); flesh([((37, 6, 47), 3.6, (24, 9, 49), 3), ((24, 9, 49), 3, (8, 8, 52), 3.2), ((8, 8, 52), 3.2, (-7, 11, 50), 2)], "Scarf", .8, 400)
+    # full-face helmet looking up over the screen
+    c = V((53, 0, 62)); prof = lambda x: math.sqrt(max(0, 1 - x * x))
+    loft([[c + V((15 * math.sin(u) + (2.6 if u > .3 and v > .5 else 0), 12.6 * math.cos(u) * math.cos(v * 0 + h), 13.6 * math.cos(u) * math.sin(h) * (1 if math.sin(h) > 0 else 1.05))) for h in (2 * math.pi * j / 28 for j in range(28)) for v in ((-math.sin(h)),)] for u in (-1.5, -1.25, -.95, -.6, -.25, .1, .45, .75, 1.0, 1.2, 1.35, 1.5)], "Paint", angle=100)
+    loft([[c + V((15.4 * math.cos(g) * math.cos(h) , 13.2 * math.sin(g), 14.2 * math.sin(h) * math.cos(g * .55))) + V((.6, 0, 0)) for g in (math.radians(-68 + 136 * j / 16) for j in range(17))] + [c + V((13. * math.cos(g) * math.cos(h), 11.4 * math.sin(g), 12.6 * math.sin(h) * math.cos(g * .55))) for g in (math.radians(68 - 136 * j / 16) for j in range(17))] for h in (math.radians(d) for d in (-8, 2, 12, 22, 31))], "Glass", angle=80)
+    for s in (-1, 1): lathe(c + V((3, 12 * s, 1)), (0, s, 0), [(0, 3), (1.3, 3), (1.7, 2)], "Dark", 14)
+sportrider(); finish("SM_SportRider")
+
+# The people of the crowd, and the rider's body and head, come from make_heads.py and people_body.py.
 
 # ------------------------------------------------------------------ the beacon: an arched gate with a crown of lamps. Faces -X, 48 m wide.
 def slab(z0, z1, a, b, m, bevel=8, y=0, x=0):
@@ -595,3 +531,148 @@ def lamp():  # arm reaches toward +Y
     lathe((0, 140, 612), (0, 0, -1), [(-8, 5), (0, 9), (6, 24), (14, 34), (16, 34)], "Main", 20); ball((0, 140, 596), (40, 40, 20), "Bulb", 16)
 lamp(); finish("SM_LampPost", True)
 print("MODELS DONE")
+
+# ------------------------------------------------------------------ mess: real size, standing on the ground, never solid
+rnd = random.Random(77); U = rnd.uniform
+def sack(x, y, s, m): ball((x, y, s * .38), (s * U(.5, .62), s * U(.5, .62), s * .45), m, 12, 16); lathe((x, y, s * .74), (U(-.3, .3), U(-.3, .3), 1), [(0, s * .12), (s * .08, s * .07), (s * .18, s * .15)], m, 10)
+def carton(x, y, s):
+    a = U(0, 90); box((x, y, s * .36), (s, s * .8, s * .72), "Card", .4, (U(-6, 6), U(-6, 6), a), seg=1)
+    for k in range(2): box((x + U(-.5, .5) * s, y + U(-.5, .5) * s, s * .74), (s * .5, s * .7, .6), "Card", .1, (U(-35, 35), U(-35, 35), a), seg=1)
+def plank(x, y, z, l): box((x, y, z), (l, U(9, 15), 2.6), "Wood", .3, (0, U(-7, 7), U(0, 180)), seg=1)
+def bottle(x, y): a = U(0, 6.28); lathe((x, y, 3.4), (math.cos(a), math.sin(a), 0), [(0, 3), (1, 3.4), (13, 3.4), (17, 1.3), (23, 1.3)], "LampGlass", 8)
+def trash():
+    for x, y, s, m in ((0, 0, 62, "Dark"), (52, 14, 55, "Canvas"), (-46, 20, 50, "Dark"), (14, 46, 46, "Dark"), (-20, -44, 42, "Canvas")): sack(x, y, s, m)
+    carton(72, -36, 44); carton(-78, -26, 38); carton(40, -52, 30)
+    for k in range(6): bottle(U(-110, 110), U(-80, 70))
+    for k in range(9): box((U(-120, 120), U(-90, 80), .6), (U(14, 30), U(12, 22), .4), "Paper", 0, (U(-8, 8), U(-8, 8), U(0, 180)), seg=1)
+def rubble():
+    for k in range(46):
+        r = 105 * rnd.random()**.7; a = U(0, 6.28); s = U(8, 34) * (1.25 - r / 140)
+        box((r * math.cos(a), r * math.sin(a) * .7, max(2, (1 - r / 105) * 34 + U(-4, 6))), (s, s * U(.6, 1), s * U(.4, .8)), rnd.choice(["Stone", "Stone", "Clay"]), s * .06, (U(-40, 40), U(-40, 40), U(0, 180)), seg=1)
+    for k in range(4): plank(U(-60, 60), U(-40, 40), U(14, 34), U(90, 150))
+    for k in range(3): tube([(U(-40, 40), U(-30, 30), 10), (U(-60, 60), U(-40, 40), 50), (U(-80, 80), U(-50, 50), 74)], 1.1, "Dark", 6)
+def papers():
+    for k in range(20):
+        a = U(0, 180); x, y, w = U(-190, 190), U(-190, 190), U(16, 34)
+        box((x, y, .9), (w, w * .7, .35), rnd.choice(["Paper", "Paper", "Card"]), 0, (U(-4, 4), U(-4, 4), a), seg=1)
+    for k in range(5): ball((U(-180, 180), U(-180, 180), 3), (5, 4, 4), "Paper", 5, 7)
+    for k in range(4): bottle(U(-180, 180), U(-180, 180))
+def junk():
+    for k in range(4): lathe((U(-4, 4), U(-4, 4), k * 17), (0, 0, 1), [(0, 24), (0, 40), (4, 44), (13, 44), (17, 40), (17, 24)], "Rubber", 22, cap=False)
+    lathe((58, -14, 22), (.8, -.3, .5), [(0, 24), (0, 40), (4, 44), (13, 44), (17, 40), (17, 24)], "Rubber", 22, cap=False)
+    lathe((-74, 8, 28), (.25, 1, .06), [(-42, 27), (-40, 29), (-14, 28), (-13, 30), (13, 30), (14, 28), (40, 29), (42, 27)], "Main", 20)
+    for k in range(5): plank(U(-90, 90), U(-60, 60), 2 + k * 2, U(100, 170))
+    box((66, 40, 24), (60, 46, 46), "Steel", 2, (8, 5, 24)); tube([(-30, 52, 2), (40, 60, 3), (100, 40, 2)], 3, "Steel", 8)
+def flag():  # hangs from its edge at x=0 and streams along +X; the wave is in the material
+    nx, nz = 14, 6; vs = [V((i / nx, 0, -j / nz)) for j in range(nz + 1) for i in range(nx + 1)]; w = nx + 1
+    me = bpy.data.meshes.new("flag"); me.from_pydata(vs, [], [(j * w + i, (j + 1) * w + i, (j + 1) * w + i + 1, j * w + i + 1) for j in range(nz) for i in range(nx)]); bm = bmesh.new(); bm.from_mesh(me); obj(bm, "Flag", True)
+def weather():  # thousands of specks on a 4 cm grid; the material wraps them round the camera and shapes them
+    vs, fs = [], []; n = 9000
+    for i in range(n):
+        c = [round(U(-1196, 1196) / 4) * 4 for k in range(3)]
+        for u, v in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5)): vs.append(V((c[0] / 100, (c[1] + u) / 100, (c[2] + v) / 100)))
+        fs.append((i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 3))
+    me = bpy.data.meshes.new("w"); me.from_pydata(vs, [], fs); bm = bmesh.new(); bm.from_mesh(me); obj(bm, "Weather", False); parts[-1]["corners"] = 1
+trash(); finish("SM_Trash"); rubble(); finish("SM_Rubble"); papers(); finish("SM_Papers"); junk(); finish("SM_Junk"); flag(); finish("SM_Flag"); weather(); finish("SM_Weather")
+
+# ------------------------------------------------------------------ districts and barriers: real size, origin on the ground
+def jersey():  # 300 of concrete across the road (along Y), striped
+    prof = [(-30, 0), (-30, 10), (-15, 34), (-10, 92), (10, 92), (15, 34), (30, 10), (30, 0)]
+    loft([[(x, y, z) for x, z in prof] for y in (-150, 150)], "Stone", angle=30, bevel=1.5)
+    for k in range(6):
+        for s in (-1, 1): box((12.6 * s, -125 + k * 50, 66), (3, 49, 40), "Stripe" if k % 2 else "White", .4, (0, -5 * s, 0), seg=1)
+    for y in (-100, 100): tube([(0, y, 90), (0, y, 104), (0, y + 16, 104), (0, y + 16, 90)], 1.4, "Metal", 6)
+def trestle():  # 260 across the road, with a warning lamp
+    for y in (-110, 110):
+        for s in (-1, 1): box((22 * s, y, 48), (7, 7, 104), "Wood", .6, (0, 24 * s, 0), seg=1)
+    for z in (88, 52):
+        for k in range(8): box((0, -114 + k * 32.6, z), (5, 32.4, 20), "Stripe" if k % 2 else "White", .3, seg=1)
+    for y in (-96, 96): lathe((0, y, 98), (0, 0, 1), [(0, 8), (5, 9), (7, 6)], "Metal", 12); ball((0, y, 112), (17, 17, 20), "Bulb", 12)
+def bogie(x, w=66):
+    for d in (-62, 62):
+        for s in (-1, 1): lathe((x + d, w * s, 46), (0, s, 0), [(-8, 40), (0, 46), (5, 46), (6, 36), (3, 34), (3, 12), (9, 10), (10, 2)], "Metal", 20)
+        tube([(x + d, -w, 46), (x + d, w, 46)], 6, "Dark", 8)
+    for s in (-1, 1): box((x, (w + 12) * s, 48), (190, 8, 18), "Dark", 2)
+def wagon():  # goods van 860 long, along X
+    box((0, 0, 98), (840, 236, 20), "Dark", 2)
+    for x in (-270, 270): bogie(x)
+    box((0, 0, 226), (820, 250, 240), "Main", 2)
+    for s in (-1, 1):
+        for k in range(13): box((-396 + k * 66, 127 * s, 226), (7, 5, 236), "Metal", .6, seg=1)
+        for z in (126, 326): box((0, 127.5 * s, z), (822, 6, 9), "Metal", .8, seg=1)
+        box((0, 131 * s, 222), (170, 6, 204), "Wood", 1)
+        for z in (150, 222, 294): box((0, 135 * s, z), (172, 3, 8), "Metal", .5, seg=1)
+        box((-250, 130.5 * s, 268), (110, 1.5, 54), "White", .2, seg=1)
+    loft([[(x, 134 * math.cos(math.pi * j / 12), 344 + 42 * math.sin(math.pi * j / 12)) for j in range(13)] for x in (-416, 416)], "Dark", angle=50)
+    for x in (-428, 428):
+        for y in (-70, 70): lathe((x, y, 100), (1 if x > 0 else -1, 0, 0), [(-10, 7), (8, 7), (9, 17), (13, 17)], "Metal", 14)
+def loco():  # steam engine, faces +X, 860 long
+    box((0, 0, 104), (850, 210, 26), "Dark", 3)
+    for x in (-190, -60, 70):
+        for s in (-1, 1): lathe((x, 72 * s, 66), (0, s, 0), [(-8, 58), (0, 66), (6, 66), (7, 54), (3, 52), (3, 18), (12, 14), (13, 2)], "Stripe", 26)
+    for x in (230, 320):
+        for s in (-1, 1): lathe((x, 72 * s, 42), (0, s, 0), [(-8, 34), (0, 42), (6, 42), (7, 32), (3, 30), (9, 8), (10, 2)], "Stripe", 20)
+    for s in (-1, 1): box((-60, 92 * s, 60), (300, 7, 13), "Steel", 2); lathe((250, 96 * s, 92), (1, 0, 0), [(-60, 26), (-58, 32), (58, 32), (60, 26)], "Dark", 18)
+    lathe((-150, 0, 226), (1, 0, 0), [(0, 96), (380, 92), (384, 98), (500, 98), (508, 90), (520, 60), (524, 10)], "Main", 30)
+    for x in (-60, 60, 170): lathe((x, 0, 226), (1, 0, 0), [(-4, 97.5), (4, 97.5)], "Brass", 30)
+    lathe((300, 0, 310), (0, 0, 1), [(0, 34), (14, 24), (78, 27), (88, 36), (96, 36), (96, 26), (60, 22)], "Dark", 22)
+    for x, h in ((60, 34), (160, 26)): ball((x, 0, 322), (66, 66, h * 2.6), "Brass" if x < 100 else "Main", 18)
+    box((-270, 0, 250), (220, 250, 270), "Main", 5); box((-280, 0, 392), (270, 274, 14), "Dark", 5)
+    for s in (-1, 1): box((-250, 126 * s, 312), (90, 3, 76), "Pane", 1); box((-155, 78 * s, 326), (4, 56, 58), "Pane", 1); box((60, 98 * s, 130), (560, 34, 6), "Dark", 1)
+    lathe((384, 0, 352), (1, 0, 0), [(-20, 10), (-6, 24), (6, 26), (8, 24)], "Dark", 18); ball((392, 0, 352), (12, 44, 44), "Head", 14)
+    box((425, 0, 100), (14, 240, 34), "Stripe", 2)
+    for y in (-76, 76): lathe((430, y, 102), (1, 0, 0), [(0, 9), (22, 9), (23, 20), (28, 20)], "Metal", 14)
+    for k in range(7): box((444, -78 + k * 26, 44), (8, 9, 74), "Dark", 1, (0, 20, 0), seg=1)
+def container():  # 600 long, along X
+    box((0, 0, 131), (588, 234, 246), "Main", 1)
+    for s in (-1, 1):
+        for k in range(20): box((-275 + k * 29, 118 * s, 131), (14, 7, 232), "Main", 1.2, seg=1)
+        for k in range(8): box((-297, -102 + k * 29.2, 131), (6, 14, 232), "Main", 1, seg=1)
+        for y in (-60, -22, 22, 60): tube([(300, y, 14), (300, y, 248)], 2.2, "Steel", 6)
+        box((296, 58 * s, 131), (6, 112, 230), "Main", 1); box((302, 40 * s, 118), (4, 26, 5), "Steel", .6)
+        for x in (-298, 298):
+            box((x, 116 * s, 131), (14, 14, 260), "Main", 1.5)
+            for z in (6, 256): box((x, 116 * s, z), (18, 18, 12), "Dark", 1)
+        for z in (6, 256): box((0, 118 * s, z), (590, 10, 12), "Main", 1)
+def rock(seed, rough, flat, n=3):
+    from mathutils import noise
+    bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=n, radius=1)
+    for v in bm.verts:
+        d = v.co.normalized(); q = d * 1.3 + V((seed, seed * 2.1, 0)); k = 1 + rough * noise.noise(q) + rough * .5 * noise.noise(q * 2.4)
+        c = noise.cell(q * 1.6) * flat; v.co = d * (k + c)
+    return obj(bm, "Rock", angle=24)
+def arch():  # masonry arch across the road: fits a 1 m cube, opening through X
+    out = [(y, z) for y, z in ((-50, -50), (-50, 34), (-46, 50), (46, 50), (50, 34), (50, -50))]; inn = [(-41, -50)] + [(-41 * math.cos(math.pi * j / 14), 2 + 36 * math.sin(math.pi * j / 14)) for j in range(15)] + [(41, -50)]
+    bm = bmesh.new(); n = len(inn)
+    def side(x):
+        a = [bm.verts.new(P((x, y, z))) for y, z in inn]; o = []
+        for j in range(n):
+            t = j / (n - 1); y = -50 + 100 * min(1, max(0, (t - .12) / .76)); z = -50 + 84 * min(1, t / .12) if t < .12 else (-50 + 84 * min(1, (1 - t) / .12) if t > .88 else 34 + 16 * min(1, min(t - .12, .88 - t) / .06)); o.append(bm.verts.new(P((x, y, z))))
+        return a, o
+    A, O = side(-50); B, Q = side(50)
+    for j in range(n - 1):
+        for f in ((A[j], O[j], O[j + 1], A[j + 1]), (B[j + 1], Q[j + 1], Q[j], B[j]), (A[j + 1], B[j + 1], B[j], A[j]), (O[j], Q[j], Q[j + 1], O[j + 1])): bm.faces.new(f)
+    for j in (0, n - 1): bm.faces.new((A[j], B[j], Q[j], O[j]))
+    obj(bm, "Brick", angle=30)
+    for s in (-1, 1): box((0, 45.5 * s, 0), (112, 11, 5), "Stone", .3)
+    for j in range(13):
+        a = math.pi * (j + .5) / 13; box((0, -43 * math.cos(a), 2 + 38 * math.sin(a)), (110, 4, 8.6), "Stone", .3, (90 - math.degrees(a) + 90, 0, 0), seg=1)
+def ship():  # a moored coaster 5200 long, along X; origin at the waterline
+    rings = []
+    for i in range(25):
+        t = i / 24; x = -2600 + 5200 * t; w = 420 * min(1, (.55 + t * 3) if t < .15 else 1) * (1 if t < .72 else math.cos((t - .72) / .28 * math.pi / 2)**.7 + .02); top = 380 + 260 * max(0, t - .7) / .3 + 60 * max(0, .15 - t) / .15
+        rings.append([(x + (z / 640) * 120 * (t > .85), y * w, z) for y, z in ((-.82, -260), (-.97, 0), (-1, top * .5), (-1, top), (1, top), (1, top * .5), (.97, 0), (.82, -260))])
+    loft(rings, "Main", angle=30)
+    box((0, 0, 60), (4300, 846, 40), "White", 1); box((-1500, 0, 640), (900, 640, 520), "White", 10); box((-1420, 0, 1010), (620, 560, 230), "White", 8); box((-1400, 0, 1140), (720, 700, 24), "Dark", 5)
+    for z in (560, 760, 1030):
+        for s in (-1, 1):
+            for k in range(7): box((-1850 + k * 112, (322 if z < 900 else 282) * s, z), (56, 4, 56), "Bulb" if (k * 7 + z) % 3 == 0 else "Pane", 1, seg=1)
+    lathe((-1620, 0, 1140), (0, 0, 1), [(0, 130), (430, 116), (440, 122), (520, 120), (524, 90)], "Stripe", 24)
+    for x in (-500, 700): box((x, 0, 440), (760, 460, 130), "Wood", 6); lathe((x + 560, 0, 380), (0, 0, 1), [(0, 26), (1300, 14)], "Brass", 12); tube([(x + 560, 0, 560), (x + 60, 120, 1240)], 12, "Brass", 8)
+    lathe((2050, 0, 600), (0, 0, 1), [(0, 20), (900, 10)], "Brass", 10)
+def chimney():  # stands on its foot, 2100 tall
+    lathe((0, 0, 0), (0, 0, 1), [(0, 128), (60, 128), (64, 116), (1900, 84), (1904, 98), (1950, 104), (1990, 98), (2030, 104), (2100, 100), (2100, 70), (1900, 66)], "Brick", 22)
+    for z in (300, 700, 1100, 1500): r = 116 - 32 * z / 1900; lathe((0, 0, z), (0, 0, 1), [(-9, r + 3), (9, r + 3)], "Metal", 22)
+    for s in (-1, 1): tube([(118, 18 * s, 80), (92, 18 * s, 1900)], 2, "Metal", 6)
+jersey(); finish("SM_Jersey"); trestle(); finish("SM_Trestle"); wagon(); finish("SM_Wagon"); loco(); finish("SM_Loco"); container(); finish("SM_Container")
+rock(3.7, .75, .10, 4); finish("SM_Rock"); rock(9.1, .28, .03, 4); finish("SM_Boulder"); arch(); finish("SM_Arch", True, 40.); ship(); finish("SM_Ship"); chimney(); finish("SM_Chimney")
