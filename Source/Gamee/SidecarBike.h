@@ -38,7 +38,7 @@ public:
 	virtual void Tick(float Dt) override;
 
 	/** Place the bike on the road at a distance along the route, standing still. */
-	void PlaceAt(const AStormWorld* World, float S, float Lat = 0.f);
+	void PlaceAt(const AStormWorld* World, float S, float Lat = 0.f, bool bBack = false);
 	void SetControls(float InThrottle, float InBrake, float InSteer, bool bInHandbrake);
 
 	float SpeedKmh() const { return ForwardSpeed * 0.036f; }

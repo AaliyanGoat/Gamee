@@ -45,6 +45,7 @@ void AStormWorld::Stand(EGroup G, float S, float Lat, float Z, float Scale, floa
 
 bool AStormWorld::NeedsGap(float S, float Side, float Room) const
 {
+	for (const FGap& X : Gaps) if (X.bSide[Side > 0.f] && FMath::Abs(X.S - S) < X.Half + Room) return true;
 	for (const FPiece& X : Job().Pieces)
 	{
 		const float At = PieceS(X);
@@ -66,7 +67,7 @@ void AStormWorld::BuildYard(const FRoadStretch& Z)
 			for (float Row : { 300.f, 780.f, 1260.f }) for (float Y : { -72.f, 72.f }) Put(Metal, S, (L + Row + Y) * Side, -10.f, FVector(420, 9, 12));
 		}
 		// Signal gantries.
-		if (k % 11 == 5 && !NeedsGap(S, 1.f, 200.f))
+		if (k % 11 == 5 && !NeedsGap(S, 1.f, 200.f) && !NearCrossing(S, 300.f))
 		{
 			for (float Side : { -1.f, 1.f }) Put(Metal, S, (L + 60.f) * Side, 0.f, FVector(34, 34, 720));
 			Put(Metal, S, 0.f, 690.f, FVector(60, 2.f * L + 200.f, 46));
@@ -83,7 +84,7 @@ void AStormWorld::BuildYard(const FRoadStretch& Z)
 	for (float S = Z.From + 1800.f; S < Z.To - 800.f; S += Rng.FRandRange(4500.f, 7000.f))
 	{
 		const float Side = Rng.FRand() < 0.5f ? -1.f : 1.f, L = HalfWidth(S) + Shoulder(S) + 2300.f;
-		if (NeedsGap(S, Side, 900.f)) continue;
+		if (NeedsGap(S, Side, 900.f) || IsFree()) continue;
 		Building(S, Side, L, Rng.FRandRange(900.f, 1600.f), Rng.FRandRange(500.f, 1000.f), -4200.f);
 	}
 }
@@ -112,7 +113,7 @@ void AStormWorld::BuildQuay(const FRoadStretch& Z)
 	// Travelling cranes straddling the road.
 	for (float S = Z.From + 2600.f; S < Z.To - 1500.f; S += 9000.f)
 	{
-		if (NeedsGap(S, 1.f, 700.f)) continue;
+		if (NeedsGap(S, 1.f, 700.f) || NearCrossing(S, 700.f)) continue;
 		const float L = HalfWidth(S) + Shoulder(S);
 		for (float Side : { -1.f, 1.f })
 		{
@@ -668,7 +669,7 @@ void AStormWorld::UpdateLoose(float BikeS, float BikeLat, float BikeSpeed)
 		{
 			const FObstacle& O = Obstacles[X.Obstacle];
 			// Leave alone what the bike is going to miss, or has passed.
-			if (FMath::Abs(O.Lat - BikeLat) > O.Radius + 95.f || O.S < BikeS - 160.f) continue;
+			if (FMath::Abs(O.Lat - BikeLat) > O.Radius + 95.f || (O.S - BikeS) * (IsFree() ? Seen[StreetAt(BikeS)].Dir : 1.f) < -160.f) continue;
 		}
 		else if (!Loose.ContainsByPredicate([&](const FLoose& Y) { return Y.bFreed && FVector::DistSquared(Y.At, Now.GetLocation()) < FMath::Square(170.f); })) continue;
 		X.bFreed = true;

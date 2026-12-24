@@ -247,6 +247,9 @@ shader("M_Flag", dict(two_sided=True, used_with_instanced_static_meshes=True), "
     [("rgb", MP.MP_BASE_COLOR), ("a", MP.MP_ROUGHNESS)], dict(TexD="T_Cloth_D", UV=UVn, T=TM, Speed=9., R=X_.MaterialExpressionPerInstanceRandom),
     "float u=UV.x; float a=sin(u*8-T*Speed+R*40)*.6+sin(u*13-T*Speed*1.37+UV.y*3+R*17)*.4; return float3(-Side.y,Side.x,0)*a*u*34+float3(0,0,cos(u*6-T*Speed*.8+R*9)*u*16-u*u*30);",
     dict(UV=UVn, T=TM, Speed=9., R=X_.MaterialExpressionPerInstanceRandom, Side=LC(1, 0, 0, 0)))
+# The ghost of the best ride: clear in the middle, bright at the edges
+shader("M_Ghost", dict(GLOW, two_sided=False), "float e=1-saturate(dot(N,V)); return float4(Color.rgb*(.55+1.6*e*e),saturate(Opacity*(.10+.90*e*e)));",
+    [("rgb", MP.MP_EMISSIVE_COLOR), ("a", MP.MP_OPACITY)], dict(N=X_.MaterialExpressionPixelNormalWS, V=X_.MaterialExpressionCameraVectorWS, Color=LC(.25, .85, 1., 1), Opacity=.8))
 photo()
 beam()
 OLD = ["SM_PersonBody", "SM_PersonLeg", "SM_PersonJacket", "SM_PersonRobe", "SM_PersonPorter", "SM_ArmUpper", "SM_ArmLower", "SM_LegUpper", "SM_LegLower", "SM_Foot", "SM_HandL", "SM_HandR", "SM_HandLFar", "SM_HandRFar", "SM_RiderCoat"] + ["SM_Head%s%s%s" % (a, b, c) for a in ("Jacket", "Robe", "Porter") for b in "AB" for c in ("", "Far")]

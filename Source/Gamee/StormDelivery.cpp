@@ -68,6 +68,7 @@ const TArray<FDelivery>& FDelivery::All()
 			};
 			D.Pieces = { {0, 85.f, EPiece::Swing, 1.f}, {0, 190.f, EPiece::Stacks, 1.f}, {0, 400.f, EPiece::Roll, 1.f}, {1, 190.f, EPiece::Wreck, -1.f}, {3, 130.f, EPiece::Pipes, 1.f}, {3, 225.f, EPiece::Pipes, -1.f}, {4, 300.f, EPiece::Train, 1.f}, {5, 430.f, EPiece::Works, 1.f}, {2, 180.f, EPiece::Low}, {5, 580.f, EPiece::Low} };
 			D.Goals = { { EGoal::Ducks, 2.f }, { EGoal::Near, 8.f }, { EGoal::Cargo, 95.f } };
+			D.Raids = { {0.45f, 1} };
 			D.Jumps = { {1, 30000.f, -60.f, 560.f}, {5, 12500.f, 0.f, 1500.f} };
 			D.Front = 50.f; D.SecondWall = 42.f; D.Fragile = 1.1f; D.TruckGap = 6500.f; D.ClutterGap = 1.f; D.Target = 140.f;
 			FMood& M = D.Mood;
@@ -90,6 +91,7 @@ const TArray<FDelivery>& FDelivery::All()
 			};
 			D.Pieces = { {0, 95.f, EPiece::Roll, -1.f}, {0, 330.f, EPiece::Barricade, 1.f}, {1, 190.f, EPiece::Topple, 1.f}, {2, 170.f, EPiece::Train, -1.f}, {2, 330.f, EPiece::Stacks, -1.f}, {3, 210.f, EPiece::PullOut, -1.f}, {4, 400.f, EPiece::Wreck, -1.f}, {1, 310.f, EPiece::Low}, {4, 530.f, EPiece::Low} };
 			D.Goals = { { EGoal::Tricks, 1.f }, { EGoal::Drift, 5.f }, { EGoal::Clean, 1.f } };
+			D.Raids = { {0.28f, 1}, {0.68f, 1} };
 			D.Jumps = { {1, 30000.f, 60.f, 520.f}, {4, 12500.f, 0.f, 1500.f} };
 			D.Front = 45.f; D.SecondWall = 36.f; D.Fragile = 1.35f; D.TruckGap = 7500.f; D.ClutterGap = .9f; D.Target = 123.f;
 			FMood& M = D.Mood;
@@ -112,6 +114,7 @@ const TArray<FDelivery>& FDelivery::All()
 			};
 			D.Pieces = { {0, 75.f, EPiece::Cross, 1.f}, {0, 210.f, EPiece::Roll, -1.f}, {0, 470.f, EPiece::Cross, -1.f}, {2, 120.f, EPiece::Swing, -1.f}, {2, 330.f, EPiece::Chicane, -1.f}, {3, 180.f, EPiece::Pipes, 1.f}, {4, 430.f, EPiece::Roll, 1.f}, {1, 200.f, EPiece::Low}, {4, 570.f, EPiece::Low} };
 			D.Goals = { { EGoal::Dodges, 1.f }, { EGoal::Perfect, 1.f }, { EGoal::Score, 6000.f } };
+			D.Raids = { {0.35f, 2} };
 			D.Jumps = { {0, 34000.f, 0.f, 560.f}, {4, 12500.f, 0.f, 1500.f} };
 			D.Front = 38.f; D.SecondWall = 34.f; D.Fragile = 1.6f; D.TruckGap = 6200.f; D.ClutterGap = .85f; D.Target = 128.f;
 			FMood& M = D.Mood;
@@ -136,6 +139,7 @@ const TArray<FDelivery>& FDelivery::All()
 			};
 			D.Pieces = { {1, 150.f, EPiece::Pipes, -1.f}, {1, 250.f, EPiece::Pipes, 1.f}, {2, 130.f, EPiece::Train, 1.f}, {2, 330.f, EPiece::Works, 1.f}, {3, 180.f, EPiece::Cross, -1.f}, {3, 280.f, EPiece::Barricade, 1.f}, {4, 110.f, EPiece::Chicane, -1.f}, {6, 430.f, EPiece::Wreck, -1.f}, {0, 280.f, EPiece::Low}, {5, 180.f, EPiece::Low} };
 			D.Goals = { { EGoal::Cargo, 90.f }, { EGoal::Ducks, 2.f }, { EGoal::Dodges, 2.f } };
+			D.Raids = { {0.25f, 1}, {0.60f, 2} };
 			D.Jumps = { {6, 12500.f, 0.f, 1500.f} };
 			D.Front = 25.f; D.SecondWall = 32.f; D.Fragile = 1.9f; D.TruckGap = 5800.f; D.ClutterGap = .8f; D.Target = 146.f;
 			FMood& M = D.Mood;
@@ -159,6 +163,7 @@ const TArray<FDelivery>& FDelivery::All()
 			};
 			D.Pieces = { {0, 80.f, EPiece::Wreck, -1.f}, {0, 230.f, EPiece::Topple, -1.f}, {1, 60.f, EPiece::Works, -1.f}, {1, 290.f, EPiece::PullOut, 1.f}, {3, 120.f, EPiece::Swing, 1.f}, {3, 300.f, EPiece::Stacks, 1.f}, {4, 470.f, EPiece::Pipes, -1.f}, {0, 380.f, EPiece::Low}, {2, 150.f, EPiece::Low} };
 			D.Goals = { { EGoal::Tricks, 2.f }, { EGoal::Near, 12.f }, { EGoal::Clean, 1.f } };
+			D.Raids = { {0.50f, 1} };
 			D.Jumps = { {1, 40000.f, 0.f, 560.f}, {4, 12500.f, 0.f, 1500.f} };
 			D.Front = 60.f; D.SecondWall = 50.f; D.Fragile = 1.0f; D.TruckGap = 8000.f; D.ClutterGap = 1.1f; D.Target = 132.f;
 			D.Drops = 8; D.DropsSpare = 2;
@@ -233,6 +238,7 @@ const TArray<FDelivery>& FDelivery::All()
 			};
 			D.Pieces = { {0, 75.f, EPiece::Pipes, 1.f}, {0, 190.f, EPiece::Pipes, -1.f}, {0, 300.f, EPiece::Works, 1.f}, {1, 90.f, EPiece::Swing, -1.f}, {1, 340.f, EPiece::Barricade, 1.f}, {2, 180.f, EPiece::Topple, 1.f}, {3, 110.f, EPiece::Cross, 1.f}, {3, 300.f, EPiece::Roll, -1.f}, {4, 180.f, EPiece::Wreck, -1.f}, {5, 430.f, EPiece::Works, -1.f}, {2, 290.f, EPiece::Low}, {5, 580.f, EPiece::Low} };
 			D.Goals = { { EGoal::Near, 12.f }, { EGoal::Cargo, 95.f }, { EGoal::Dodges, 2.f } };
+			D.Raids = { {0.50f, 1} };
 			D.Jumps = { {5, 12500.f, 0.f, 1500.f} };
 			D.Front = 48.f; D.SecondWall = 44.f; D.Fragile = 1.2f; D.TruckGap = 7600.f; D.ClutterGap = 1.0f; D.Target = 135.f;
 			D.KeepKmh = 55.f;
@@ -295,6 +301,7 @@ UStormSave* UStormSave::LoadFrom(const FString& Slot)
 	if (!S) S = Cast<UStormSave>(UGameplayStatics::CreateSaveGameObject(StaticClass()));
 	S->Best.SetNum(FMath::Max(S->Best.Num(), FDelivery::All().Num()));
 	S->Volume = FMath::Clamp(S->Volume, 0, 10);
+	S->Taught.SetNumZeroed(16);
 	S->Levels.SetNumZeroed(FGarage::Parts);
 	S->Owned.SetNumZeroed(FGarage::Looks);
 	for (int32& L : S->Levels) L = FMath::Clamp(L, 0, FGarage::MaxLevel);

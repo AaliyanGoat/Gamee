@@ -194,11 +194,11 @@ void ASidecarBike::BeginPlay()
 	BuildVisuals();
 }
 
-void ASidecarBike::PlaceAt(const AStormWorld* World, float S, float Lat)
+void ASidecarBike::PlaceAt(const AStormWorld* World, float S, float Lat, bool bBack)
 {
 	FVector P, T, R;
 	World->Sample(S, P, T, R);
-	SetActorLocationAndRotation(P + R * Lat + FVector(0, 0, 50.f), T.Rotation(), false, nullptr, ETeleportType::ResetPhysics);
+	SetActorLocationAndRotation(P + R * Lat + FVector(0, 0, 50.f), (bBack ? -T : T).Rotation(), false, nullptr, ETeleportType::ResetPhysics);
 	Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
 	Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
 	ForwardSpeed = AirTime = FallSpeed = SteerSmooth = 0.f;

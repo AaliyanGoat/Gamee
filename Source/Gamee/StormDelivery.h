@@ -19,6 +19,8 @@ struct FMood
 	FLinearColor SunColor{ 1.f, .70f, .42f }, Haze{ .50f, .27f, .13f }, StormHaze{ .62f, .23f, .07f }, Tint{ 1.f, .95f, .88f };
 };
 
+/** Where along the road, 0 to 1, raiders come after the rider, and how many. */
+struct FRaid { float At; int32 Count; };
 struct FJump { int32 Stretch; float At, Lat, Width; };
 /** Metres into a stretch, and the side it blocks or comes from: -1 left, 1 right. */
 struct FPiece { int32 Leg; float At; EPiece Kind; float Side = 1.f; };
@@ -51,6 +53,7 @@ struct FDelivery
 	/** What falls on each stretch, in the same order. */
 	TArray<EWeather> Weather;
 	TArray<FJump> Jumps;
+	TArray<FRaid> Raids;
 
 	/** Seconds until the front arrives, and allowed on the dam before the second wall. */
 	float Front, SecondWall;
@@ -72,8 +75,13 @@ struct FDelivery
 	float Wall = 0.f, WallBack = 0.f;
 	/** Slowest speed (km/h) that keeps the pressure lamp alight. 0 for none. */
 	float KeepKmh = 0.f;
+	/** The open district instead of a road to the beacon (StormDistrict.cpp). */
+	bool bFree = false;
 
 	static const TArray<FDelivery>& All();
+	/** The number the district goes by, after the last delivery. */
+	static constexpr int32 Free = 10;
+	static const FDelivery& Get(int32 i);
 	/** Cargo needed for the careful-rider star, in percent. */
 	static constexpr float CarefulCargo = 75.f;
 	/** One star for arriving, one for careful riding, one for beating the target time. */
@@ -92,6 +100,21 @@ struct FBestRide
 	UPROPERTY() int32 Goals = 0;
 };
 
+/** The way the best ride of one delivery went, kept in a file of its own. */
+UCLASS()
+class GAMEE_API UStormGhost : public USaveGame
+{
+	GENERATED_BODY()
+public:
+	/** Tells one road from another, so a ghost never rides a road that has since been changed. */
+	UPROPERTY() int32 Road = 0;
+	UPROPERTY() float Time = 0.f;
+	UPROPERTY() int32 Bike = 0;
+	/** Distance, offset, height above the road and heading against it, every Step seconds. */
+	UPROPERTY() TArray<FVector4f> Way;
+	static constexpr float Step = 0.1f;
+};
+
 /** Best rides and settings, kept between sessions. */
 UCLASS()
 class GAMEE_API UStormSave : public USaveGame
@@ -103,6 +126,14 @@ public:
 	UPROPERTY() int32 Volume = 8;
 	/** Machine last chosen: 0 the sidecar, 1 the sport bike. */
 	UPROPERTY() int32 Bike = 0;
+
+	/** Ride against the ghost of the best ride. */
+	UPROPERTY() bool bGhost = true;
+	/** Free ride: hidden parcels found and jobs done, one bit each. */
+	UPROPERTY() int32 Found = 0;
+	UPROPERTY() int32 JobsDone = 0;
+	/** How often each hint has been shown, one per EHint. */
+	UPROPERTY() TArray<int32> Taught;
 
 	/** Money, upgrade levels (one per EPart), the looks owned (one bit per item, per ELook) and the paint and helmet worn. */
 	UPROPERTY() int32 Coins = 0;

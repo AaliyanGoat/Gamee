@@ -17,11 +17,42 @@ struct FRoadStretch { EZone Zone; float From, To; };
 
 struct FRoutePoint { FVector P, T, R; float S; };
 
+/** One street of the free ride district. Start is where its written-down metres begin; First and Last are route points. */
+struct FStreet { const TCHAR* Name; float From, To, Start; int32 First, Last; };
+/** Where another street crosses or joins this one, how far the opening reaches either way, and whether it is open left and right. */
+struct FGap { float S, Half; int32 Street, Other; float OtherS; int32 Cross; bool bSide[2] = { false, false }; };
+/** A spot in the district: metres along a street, cm to the right of its middle, and cm up. */
+struct FPlace { int32 Street; float Along, Lat = 0.f, Z = 0.f; };
+/** Carry a parcel somewhere, ride through a line of marks against the clock, or score from stunts against the clock. */
+enum class EErrand : uint8 { Carry, Round, Show };
+/** A small job. Need is how easily a parcel breaks, a factor on the time allowed, or the points wanted. */
+struct FErrand { const TCHAR* Name; const TCHAR* Say; EErrand Kind; FPlace From; TArray<FPlace> To; float Need; int32 Pay; };
+/** The bike as seen from one street. Dir is the way it is heading, +1 or -1. */
+struct FOn { float S = 0.f, Lat = 0.f, Speed = 0.f, Dir = 1.f; bool bIn = false; };
+/** One street's worth of a way through the district. */
+struct FHop { float From, To; };
+struct FFind { enum EKind { Stash, Can, Tools, Giver, Goal } Kind; FVector At; int32 First, Parts; bool bShown = true; /** Seconds until it comes back. */ float Back = 0.f; };
+/** Four streets a truck goes round for ever. */
+struct FLap { struct FLeg { float Dir = 1.f, In = 0.f, Out = 0.f, Start = 0.f; } Legs[4]; float Long = 0.f; };
+
+/** A bike that is moved along the road instead of being ridden: the rival, the raiders, and the ghost of the best ride. */
+USTRUCT()
+struct FRoadBike
+{
+	GENERATED_BODY()
+	UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Wheels;
+	/** Set when the whole bike is drawn with one material. */
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Glass;
+	float Spin = 0.f;
+	int32 Kind = 0;
+};
+
 /** Something solid on the road. Used for near-miss scoring and by the test autopilot. */
 struct FObstacle { float S, Lat, Radius; bool bBig; bool bScored = false; /** Speed along the route. */ float V = 0.f; /** Swings or rolls across the road. */ bool bMoves = false; };
 
 /** A cargo truck driving its lane. Dir is +1 along the route, -1 against it. */
-struct FTruck { float S, Dir, Cruise, From, To; int32 Skin, FirstObstacle; float Speed = 0.f, Lat = 0.f, Spin = 0.f, HornWait = 0.f, Yield = 0.f; FVector Pos = FVector::ZeroVector; bool bHonk = false; };
+struct FTruck { float S, Dir, Cruise, From, To; int32 Skin, FirstObstacle; float Speed = 0.f, Lat = 0.f, Spin = 0.f, HornWait = 0.f, Yield = 0.f; FVector Pos = FVector::ZeroVector; bool bHonk = false; /** In the district: which way round the ring, and how far. */ int32 Lap = 0; float U = 0.f; };
 
 /** What a person is doing when nothing is bearing down on them. */
 enum class EHabit : uint8 { Walk, Hang, Talk, Fold };
@@ -35,6 +66,9 @@ struct FWalker
 	float Stand;
 	EHabit Habit;
 	float Look = 0.f, Gait = 0.f, Pace = 0.f, Facing = 0.f, Dodge = 0.f, Clock = 0.f;
+	/** Only in the district: their street, the body they are using, and where they are. */
+	int32 Street = 0, Slot = INDEX_NONE;
+	FVector At = FVector::ZeroVector;
 	bool bScored = false;
 };
 
@@ -56,12 +90,12 @@ public:
 	virtual void BeginPlay() override;
 
 	/** Which delivery's city is standing. */
-	UPROPERTY(EditAnywhere, Category = "Storm Run", meta = (ClampMin = 0, ClampMax = 9)) int32 Delivery = 0;
-	const FDelivery& Job() const { return FDelivery::All()[FMath::Clamp(Delivery, 0, FDelivery::All().Num() - 1)]; }
+	UPROPERTY(EditAnywhere, Category = "Storm Run", meta = (ClampMin = 0, ClampMax = 10)) int32 Delivery = 0;
+	const FDelivery& Job() const { return FDelivery::Get(Delivery); }
 
 	bool IsBuilt() const { return bBuilt; }
 	float Length() const { return Route.Num() ? Route.Last().S : 0.f; }
-	float BeaconS() const { return Length() - 9000.f; }
+	float BeaconS() const { return IsFree() ? 1e8f : Length() - 9000.f; }
 	/** Where the beacon itself stands, well past the stopping point so all of it is in view. */
 	float GateS() const { return Length() - 700.f; }
 	void Sample(float S, FVector& P, FVector& T, FVector& R) const;
@@ -101,6 +135,34 @@ public:
 	float ClearSpot(float S) const;
 	const TArray<FRoadStretch>& GetStretches() const { return Stretches; }
 
+	// ---- free ride (StormDistrict.cpp)
+	bool IsFree() const { return Job().bFree; }
+	TArray<FStreet> Streets;
+	TArray<FGap> Gaps;
+	/** The bike as seen from each street. */
+	TArray<FOn> Seen;
+	TArray<FFind> Finds;
+	const TArray<FRoutePoint>& GetRoute() const { return Route; }
+	static const TArray<FErrand>& Errands();
+	int32 StreetAt(float S) const;
+	/** The place on whichever street runs closest to this point. */
+	float Nearest(const FVector& Pos, float& OutLat) const;
+	float PlaceS(const FPlace& X) const;
+	FVector PlaceAt(const FPlace& X) const;
+	/** The street, or the kind of district on a delivery. */
+	const TCHAR* PlaceName(float S) const;
+	bool NearCrossing(float S, float Room) const;
+	/** Is there a ramp in the middle of the street here? */
+	bool HasRamp(float S, float Room) const;
+	/** Call once a frame, before traffic and people move. */
+	void TrackBike(const FVector& Pos, const FVector& Vel, const FVector& Fwd);
+	/** The shortest way through the streets. */
+	TArray<FHop> WayTo(float From, float To) const;
+	void UpdateFinds(float Dt);
+	void ShowFind(FFind& X, bool bShow);
+	/** Stands the green mark somewhere, or puts it away. */
+	void MoveGoal(const FVector* At);
+
 	TArray<FObstacle> Obstacles;
 	TArray<FWalker> Walkers;
 	TArray<FTruck> Trucks;
@@ -108,8 +170,16 @@ public:
 	/** Clears it off the road; a gate stays standing, gold if the parcel was handed over and dark if not. */
 	void Take(FPickup& X, bool bGot);
 	void UpdatePickups(float Dt, float BikeS);
-	/** Moves the rival rider. */
-	void ShowRival(float S, float Lat, float Speed, float Lean, float Dt);
+	/** The rival, two raiders and the ghost. Those a delivery does not need are empty. */
+	UPROPERTY(Transient) FRoadBike Rival;
+	UPROPERTY(Transient) FRoadBike Raiders[2];
+	UPROPERTY(Transient) FRoadBike Ghost;
+	/** Kind is 0 for the sidecar and 1 for the sport bike. With Glass it is all one see-through colour. */
+	FRoadBike MakeBike(int32 Kind, const FLinearColor& Paint, const FLinearColor& Suit, bool bGlass = false);
+	/** Up is height above the road and Turn is degrees off its line. */
+	void ShowBike(FRoadBike& B, float S, float Lat, float Speed, float Lean, float Dt, float Up = 0.f, float Turn = 0.f);
+	static void HideBike(FRoadBike& B);
+	static void DropBike(FRoadBike& B);
 	/** Seconds the rider's horn still has people and trucks giving way. */
 	float HornTime = 0.f;
 	/** Moves whatever swings, rolls, crosses or falls. TopSpeed is the bike's, so faster machines get no more time. */
@@ -160,11 +230,9 @@ private:
 	FVector AirShift[3];
 	FVector LastCam = FVector::ZeroVector;
 	float WindClock = 0.f;
-	/** Parts of the pickups and gates, the rival, and the rival's wheels. */
+	/** Parts of the pickups and gates. */
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> PickupParts;
-	UPROPERTY(Transient) TObjectPtr<USceneComponent> Rival;
-	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> RivalWheels;
-	float PickupClock = 0.f, RivalSpin = 0.f;
+	float PickupClock = 0.f;
 	/** Built and not yet ridden in, so there is no need to build the same city again. */
 	bool bFresh = false;
 	bool bWeatherReady = false;
@@ -222,6 +290,32 @@ private:
 	void BuildQuarry(const FRoadStretch& Z);
 	void BuildAlley(const FRoadStretch& Z);
 
+	static constexpr float TurnRoom = 1300.f;
+	static constexpr float TurnLong = 1500.f;
+	FLap Laps[2];
+	FVector RiderAt = FVector(0, 0, -1e6f), RiderFwd = FVector::ForwardVector;
+	/** Bodies nobody is using, by model. */
+	TArray<int32> Bodies[6];
+	void BuildStreets();
+	void BuildDistrict();
+	void BuildRow(const FRoadStretch& Z, float Side, bool bOuter);
+	void EndWall(float S, float Dir, float Side, float Lat, float Depth, float Height);
+	bool NearPlace(float S, float Room) const;
+	void BuildLaps();
+	void OnLap(const FLap& Lap, float U, FVector& P, FVector& Fwd, float& S, float& Dir, bool& bTurning) const;
+	void UpdateLaps(float Dt);
+	void BuildFreeCrowd();
+	float Dressed(FWalker& W, int32 i, float Far);
+	void BuildFinds();
+	int32 Thing(const TCHAR* Model, FVector At, FVector Size, FRotator Turn, UMaterialInterface* M, float Cull);
+	float ProjectOn(int32 Street, const FVector& Pos, float& OutLat) const;
+	bool Inside(int32 Street, float S, float Lat, float Margin) const;
+	float ProjectFree(const FVector& Pos, float Hint, float& OutLat) const;
+	float DistrictWeather(float S, EWeather W) const;
+	void AddTruck(float S, float Dir, float From, float To);
+	void PlaceTruck(int32 i, const FVector& Fwd, TArray<FTransform>* X, TArray<FTransform>& W, bool bJump);
+	void FinishTrucks(const TArray<FTransform>* X, const TArray<FTransform>& W, bool bStill);
+
 	TArray<FRoutePoint> Route;
 	TArray<FRoadStretch> Stretches;
 	int32 StretchAt(float S) const;
@@ -245,7 +339,7 @@ private:
 	void BuildObstacles();
 	void BuildMess();
 	void BuildPickups();
-	void BuildRival();
+	void BuildRiders();
 	void BuildAir();
 	void BuildCrowd();
 	void Flush();
@@ -253,7 +347,7 @@ private:
 	UMaterialInstanceDynamic* Tint(FLinearColor C, float Rough, float Emissive);
 	/** Queue a mesh at route coordinates. Z is the height of its underside above the road. */
 	void Put(EGroup G, float S, float Lat, float Z, FVector Size, float Yaw = 0.f, float Pitch = 0.f, float Roll = 0.f);
-	void Building(float S, float Side, float Lat, float Width, float Height, float Base);
+	void Building(float S, float Side, float Lat, float Width, float Height, float Base, float Depth = 0.f);
 	void AddLight(float S, float Lat, float Z, FLinearColor C, float Intensity, float Radius);
 	void Block(EGroup G, float S, float Lat, FVector Size, float Radius, bool bBig, float Yaw = 0.f);
 	float LaneLat(float S) const { return FMath::Min(HalfWidth(S) - 170.f, 530.f); }

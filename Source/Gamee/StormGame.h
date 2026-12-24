@@ -8,6 +8,7 @@
 
 class AStormWorld;
 class ASidecarBike;
+struct FHop;
 
 enum class ERunState : uint8 { Ready, Riding, Won, Lost };
 enum class EScreen : uint8 { None, Title, Garage, Deliveries, Settings, Pause, Result };
@@ -40,6 +41,24 @@ public:
 	bool bFocus = false;
 	/** Special jobs: parcels handed over and missed, where the rival and the storm wall are, and the lamp's pressure. */
 	int32 Dropped = 0, Missed = 0;
+	/** Raiders knocked down, dodged, and hits taken from them (StormRiders.cpp). */
+	int32 Downed = 0, Shaken = 0, Rammed = 0;
+	struct FRaider
+	{
+		enum EState { Gone, Leave, Down, Chase, Swing } State = Gone;
+		float S = 0.f, Lat = 0.f, Speed = 0.f, Lean = 0.f, Side = 1.f, Clock = 0.f, Age = 0.f, Rest = 0.f;
+		int32 Swings = 0;
+	};
+	FRaider Raiders[2];
+	/** The one to worry about, or null. */
+	const FRaider* NearRaider() const;
+	/** The best ride so far, where it is now, and how far behind it the rider is in seconds. */
+	UPROPERTY() TObjectPtr<class UStormGhost> BestWay;
+	float GhostS = 0.f, GhostGap = 0.f;
+	FString Hint;
+	float HintLeft = 0.f;
+	/** The last thing touched was a gamepad. */
+	bool bPad = false;
 	float RivalS = 0.f, WallS = 0.f, Pressure = 100.f;
 	bool bGust = false;
 	/** Which way the wind pushes: -1 left, 1 right. */
@@ -69,6 +88,21 @@ public:
 
 	/** How much of the full picture is really drawn at this graphics level; anti-aliasing rebuilds the rest. */
 	static void SetDrawScale();
+
+	// Free ride (StormFree.cpp)
+	/** The job in hand and the one that could be taken here, or -1; the next mark of it. */
+	int32 Errand = -1, NearErrand = -1, Mark = 0, ErrandScore = 0;
+	float ErrandTime = 0.f, ErrandLimit = 0.f, ErrandGlass = 100.f;
+	/** The way to the next mark. */
+	TArray<FHop> Lead;
+	static float HopsLong(const TArray<FHop>& Hops);
+	int32 ParcelCount() const;
+	FString NoteHead, NoteLine;
+	float NoteAge = 99.f, CoinsAge = 99.f;
+	bool bNoteBad = false;
+	int32 Earned = 0, JobsNow = 0, ParcelsNow = 0;
+	/** Which way along the street the rider is going, +1 or -1. Always +1 on a delivery. */
+	float Face = 1.f;
 
 	// Menus (StormMenu.cpp)
 	EScreen Screen = EScreen::None;
@@ -102,12 +136,44 @@ private:
 	int32 Horns = 0, Focuses = 0, Taken = 0;
 	float RivalLat = 0.f, RivalSpeed = 0.f, RivalLean = 0.f, Grace = 0.f, HornWait = 0.f;
 	void UpdateMission(float Dt);
+	int32 LastAward = 0;
+	int32 NextRaid = 0, GhostAt = 0, HintKind = -1;
+	float GhostLean = 0.f, RestHeight = 0.f, HintWait = 0.f;
+	TArray<FVector4f> Way;
+	void ResetRiders();
+	void UpdateRaiders(float Dt);
+	void DropRaider(FRaider& X, const FString& Name, int32 Points);
+	bool RoadOpen(float From, float To) const;
+	/** The best line across the road for a rider at this spot who would like to be at Want. */
+	float SteerClear(float FromS, float FromLat, float Speed, float Want, float Pull, bool bSeeBike) const;
+	FString GhostSlot() const;
+	void DropTestGhosts();
+	int32 RoadMark() const;
+	void UpdateGhost();
+	void KeepGhost();
+	void UpdateHints(float Dt);
+	int32 Banked = 0;
+	float LeadWait = 0.f, SaveWait = 0.f, SafeFace = 1.f;
+	bool bUnsaved = false;
+	void StartFree();
+	void UpdateFree(float Dt);
+	void LeaveFree();
+	void Earn(int32 Coins);
+	void Note(const FString& Head, const FString& Line, bool bBad = false);
+	void StartErrand(int32 i);
+	void EndErrand(bool bDone, const FString& Why = FString());
+	void NextMark();
+	/** -StormFree: does every job and finds every parcel. */
+	bool bFreeTest = false, bTourOn = false, bTourRun = false;
+	int32 TourAt = 0, TourSkips = 0;
+	float TourClock = 0.f, TourStuck = 0.f, TourBack = 0.f, TourSpin = 0.f;
+	void AutoFree(float Dt);
 	void SoundHorn();
 	void SetFocus(bool bOn);
 	int32 NextSign = 0, Wrecks = 0;
 	/** Counts down while a wrecked bike lies in the road. */
 	float WreckTime = 0.f, SmokeWait = 0.f, ScrapeWait = 0.f;
-	EZone LastZone = EZone::Dam;
+	const TCHAR* LastPlace = nullptr;
 	void UpdateBike(float Dt);
 	/** Air tricks: seconds in the air, points not yet landed, and what was done. */
 	bool bWantTrick = false, bWantFlip = false, bTrickWas = false, bTrickFull = false;
@@ -191,6 +257,7 @@ public:
 	virtual void DrawHUD() override;
 private:
 	void DrawMenu(AStormGameMode* G);
+	void DrawFree(AStormGameMode* G);
 	void Star(float X, float Y, float R, bool bWon);
 	void Text(const FString& T, float X, float Y, float Size, FLinearColor C, float AlignX = 0.f);
 	float U = 1.f;

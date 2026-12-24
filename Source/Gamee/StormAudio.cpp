@@ -90,13 +90,17 @@ void AStormAudio::UpdateMix(float Dt, const AStormWorld* World, const ASidecarBi
 
 	// The nearest few trucks get an engine; pitch follows how fast they close on you.
 	TArray<const FTruck*> Order;
-	for (const FTruck& T : World->Trucks) if (FMath::Abs(T.S - S) < 9000.f) Order.Add(&T);
-	Order.Sort([S](const FTruck& A, const FTruck& B) { return FMath::Abs(A.S - S) < FMath::Abs(B.S - S); });
+	const bool bFree = World->IsFree();
+	const FVector Me = Bike->GetActorLocation();
+	// In the district a truck round the corner is close by, however far it is along the road.
+	auto Away = [&](const FTruck& T) { return bFree ? (float)FVector::Dist2D(T.Pos, Me) : FMath::Abs(T.S - S); };
+	for (const FTruck& T : World->Trucks) if (Away(T) < 9000.f) Order.Add(&T);
+	Order.Sort([&](const FTruck& A, const FTruck& B) { return Away(A) < Away(B); });
 	for (int32 i = 0; i < TruckLoops.Num(); ++i)
 	{
 		if (!Order.IsValidIndex(i)) { TruckLoops[i]->SetVolumeMultiplier(0.f); continue; }
 		const FTruck& T = *Order[i];
-		const float Closing = (Bike->ForwardCms() - T.Speed * T.Dir) * FMath::Clamp((T.S - S) / 600.f, -1.f, 1.f);
+		const float Closing = bFree ? 0.f : (Bike->ForwardCms() - T.Speed * T.Dir) * FMath::Clamp((T.S - S) / 600.f, -1.f, 1.f);
 		TruckLoops[i]->SetWorldLocation(T.Pos + FVector(0, 0, 120.f));
 		TruckLoops[i]->SetVolumeMultiplier(0.85f * Master);
 		TruckLoops[i]->SetPitchMultiplier((0.80f + 0.28f * T.Speed / 800.f) * (1.f + Closing / 34000.f * 1.6f));
