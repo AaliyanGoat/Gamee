@@ -7,6 +7,8 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "CanvasItem.h"
+#include "Engine/World.h"
+#include "GlobalRenderResources.h"
 #include "Engine/Canvas.h"
 #include "GameFramework/GameUserSettings.h"
 #include "GameFramework/PlayerController.h"
@@ -50,7 +52,7 @@ TArray<FString> AStormGameMode::MenuLines() const
 	case EScreen::Deliveries:
 	{
 		TArray<FString> L;
-		for (const FDelivery& D : FDelivery::All()) L.Add(D.Name);
+		for (const FDelivery& D : FDelivery::All()) L.Add(FString::Printf(TEXT("%d   %s"), L.Num() + 1, D.Name));
 		L.Add(TEXT("BACK"));
 		return L;
 	}
@@ -58,9 +60,13 @@ TArray<FString> AStormGameMode::MenuLines() const
 	{
 		UGameUserSettings* U = UGameUserSettings::GetGameUserSettings();
 		const int32 Q = U ? U->GetOverallScalabilityLevel() : -1;
-		return { FString::Printf(TEXT("SOUND     %d"), Save->Volume), FString::Printf(TEXT("GRAPHICS     %s"), Q >= 0 && Q < 5 ? Qualities[Q] : TEXT("CUSTOM")),
+		TArray<FString> L = { FString::Printf(TEXT("SOUND     %d"), Save->Volume), FString::Printf(TEXT("GRAPHICS     %s"), Q >= 0 && Q < 5 ? Qualities[Q] : TEXT("CUSTOM")),
 			FString::Printf(TEXT("SCREEN     %s"), U && U->GetFullscreenMode() == EWindowMode::Windowed ? TEXT("WINDOW") : TEXT("FULL")),
-			FString::Printf(TEXT("BEST RIDE GHOST     %s"), Save->bGhost ? TEXT("ON") : TEXT("OFF")), TEXT("BACK") };
+			FString::Printf(TEXT("BEST RIDE GHOST     %s"), Save->bGhost ? TEXT("ON") : TEXT("OFF")), FString::Printf(TEXT("MUSIC     %d"), Save->Music) };
+		// Only from the title: a ride should never be one key away from being thrown out.
+		if (SettingsFrom == EScreen::Title) L.Add(bSure ? TEXT("SURE?  ENTER AGAIN") : TEXT("NEW GAME"));
+		L.Add(TEXT("BACK"));
+		return L;
 	}
 	case EScreen::Result:
 		if (State == ERunState::Won && Delivery + 1 < FDelivery::All().Num()) return { TEXT("NEXT DELIVERY"), TEXT("RIDE AGAIN"), TEXT("GARAGE"), TEXT("ALL DELIVERIES") };
@@ -76,6 +82,7 @@ void AStormGameMode::Open(EScreen To, int32 At)
 	Screen = To;
 	Cursor = At;
 	Refused = 0.f;
+	bSure = false;
 	Lines.Reset();
 	APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	if (!PC) return;
@@ -117,8 +124,24 @@ void AStormGameMode::ApplyVolume()
 	if (Audio) Audio->Master = 1.2f * FMath::Square(Save->Volume / 8.f);
 }
 
+/** Back to the first delivery with an empty purse. The old game is kept beside the new one, in case. */
+void AStormGameMode::NewGame()
+{
+	Save->Store(SaveSlot + TEXT("Before"));
+	const int32 Volume = Save->Volume, Music = Save->Music;
+	const bool bGhost = Save->bGhost;
+	UGameplayStatics::DeleteGameInSlot(SaveSlot, 0);
+	Save = UStormSave::LoadFrom(SaveSlot);
+	Save->Volume = Volume; Save->Music = Music; Save->bGhost = bGhost;
+	Save->Store(SaveSlot);
+	FitBike();
+	WakeStreets();
+	GoToTitle();
+}
+
 void AStormGameMode::ChangeSetting(int32 Line, int32 By)
 {
+	if (Line == 5) return;
 	UGameUserSettings* U = UGameUserSettings::GetGameUserSettings();
 	if (Line == 0)
 	{
@@ -140,6 +163,7 @@ void AStormGameMode::ChangeSetting(int32 Line, int32 By)
 		U->SetScreenResolution(bWindow ? U->GetDesktopResolution() : U->GetDesktopResolution() * 3 / 4);
 		U->ApplyResolutionSettings(false);
 	}
+	else if (Line == 4) { Save->Music = FMath::Clamp(Save->Music + By, 0, 10); Save->Store(SaveSlot); return; }
 	else if (Line == 3) { Save->bGhost = !Save->bGhost; Save->Store(SaveSlot); return; }
 	// Play In Editor and tests leave the saved settings alone.
 	if (Line > 0 && U && !GIsEditor && !bMenuTest) U->SaveSettings();
@@ -170,7 +194,7 @@ void AStormGameMode::FitBike(bool bAsLooked)
 	const int32 Engine = Save->Level(EPart::Engine), Hat = OnShow[(int32)ELook::Helmet];
 	Bike->Tune(FGarage::TopSpeed(Engine), FGarage::Acceleration(Engine));
 	const FLookItem& P = FGarage::Items(ELook::Paint)[OnShow[(int32)ELook::Paint]];
-	const FLookItem& H = Hat == 0 && OnShow[(int32)ELook::Bike] == 1 ? P : FGarage::Items(ELook::Helmet)[Hat];
+	const FLookItem& H = Hat == 0 && FBikeSpec::Get(OnShow[(int32)ELook::Bike]).bLow ? P : FGarage::Items(ELook::Helmet)[Hat];
 	Bike->SetLook(P.Color, P.Metallic, H.Color, H.Metallic);
 	Bike->SetCargo(World->Job().CargoColor, World->Job().CargoMetal);
 }
@@ -218,6 +242,7 @@ void AStormGameMode::Press(EMenuKey Key)
 	const int32 Count = MenuLines().Num();
 	if (Key == EMenuKey::Up || Key == EMenuKey::Down)
 	{
+		bSure = false;
 		Cursor = (Cursor + (Key == EMenuKey::Up ? Count - 1 : 1)) % Count;
 		Sound(TEXT("S_Rattle"), 0.25f, 1.7f);
 		return;
@@ -253,6 +278,7 @@ void AStormGameMode::Press(EMenuKey Key)
 		break;
 	case EScreen::Settings:
 		if (bBack || Cursor == Count - 1) Open(SettingsFrom, SettingsFrom == EScreen::Title ? 3 : 2);
+		else if (Cursor == 5) { if (bSure) NewGame(); else bSure = true; }
 		else ChangeSetting(Cursor, 1);
 		break;
 	case EScreen::Pause:
@@ -264,6 +290,8 @@ void AStormGameMode::Press(EMenuKey Key)
 	case EScreen::Result:
 	{
 		const bool bNext = Count == 4;
+		// The last delivery ends the story, once.
+		if (State == ERunState::Won && Delivery == FDelivery::All().Num() - 1 && !(Save->Told & (1 << 20))) { RollEnding(); break; }
 		if (bBack || Cursor == Count - 1) GoToTitle();
 		else if (Cursor == Count - 2) { GoToTitle(); bNextIsGarage = true; }
 		else StartDelivery(bNext && Cursor == 0 ? Delivery + 1 : Delivery);
@@ -276,7 +304,7 @@ void AStormGameMode::Press(EMenuKey Key)
 void AStormGameMode::ReadMenu()
 {
 	APlayerController* PC = GetWorld()->GetFirstPlayerController();
-	if (!PC || bAuto) return;
+	if (!PC || bAuto || bIntro || bScene) return;
 	auto Hit = [PC](std::initializer_list<FKey> Keys) { for (const FKey& K : Keys) if (PC->WasInputKeyJustPressed(K)) return true; return false; };
 	if (!IsMenu())
 	{
@@ -330,6 +358,9 @@ void AStormGameMode::UpdateMenu(float Dt)
 		LoadNext = INDEX_NONE;
 		Fade = 1.2f;
 		const double Start = FPlatformTime::Seconds();
+		bIntro = bEnding = bScene = false;
+		Bike->SetActorHiddenInGame(false);
+		if (Next == FDelivery::Free) WakeStreets();
 		World->Load(Next);
 		Restart();
 		UE_LOG(LogTemp, Display, TEXT("STORM loaded delivery %d in %.2f s"), Next + 1, FPlatformTime::Seconds() - Start);
@@ -343,11 +374,15 @@ void AStormGameMode::UpdateMenu(float Dt)
 		}
 		else Open(EScreen::None);
 		if (PC && !bNextIsTitle) PC->SetViewTarget(Bike);
+		if (bNextIsEnding) { bNextIsEnding = false; StartEnding(); }
+		else if (!bNextIsTitle && Next != FDelivery::Free && !bScenes) TryScene(Delivery);
 		return;
 	}
 	Fade = FMath::Max(0.f, Fade - FMath::Min(Dt, 0.05f) * 1.8f);
 
-	if (Screen == EScreen::None && !bAuto && ((State == ERunState::Won && StateTime > 5.f) || (State == ERunState::Lost && StateTime > 1.6f))) Open(EScreen::Result);
+	// First Tomas has something to say, then the figures.
+	if (Screen == EScreen::None && !bScene && !bIntro && State == ERunState::Won && StateTime > 3.4f) TryScene(10 + Delivery);
+	if (Screen == EScreen::None && !bAuto && !bScene && ((State == ERunState::Won && StateTime > 5.f) || (State == ERunState::Lost && StateTime > 1.6f))) Open(EScreen::Result);
 
 	// A slow look at the bike in the street behind the title.
 	if (bNextIsTitle && PC)
@@ -362,10 +397,11 @@ void AStormGameMode::UpdateMenu(float Dt)
 		FVector P, T, R;
 		World->Sample(S, P, T, R);
 		const float A = FMath::DegreesToRadians(Screen == EScreen::Garage ? 48.f + 20.f * FMath::Sin(MenuClock * 0.35f) : 24.f + 15.f * FMath::Sin(MenuClock * 0.13f));
-		const FVector At = P + FVector(0, 0, 95.f), From = At + (T * FMath::Cos(A) + R * FMath::Sin(A)) * 470.f + FVector(0, 0, 45.f);
+		const bool bCar = Bike->Spec().bCar;
+		const FVector At = P + FVector(0, 0, 95.f), From = At + (T * FMath::Cos(A) + R * FMath::Sin(A)) * (bCar ? 700.f : 470.f) + FVector(0, 0, bCar ? 90.f : 45.f);
 		// Aim to one side, leaving the left of the picture for the menu.
 		const FVector Aim = (At - From).GetSafeNormal(), Side = FVector::CrossProduct(FVector::UpVector, Aim);
-		MenuCam->SetActorLocationAndRotation(From, (At - Side * 125.f - From).Rotation());
+		MenuCam->SetActorLocationAndRotation(From, (At - Side * (bCar ? 150.f : OnShow[0] == 3 ? 100.f : 125.f) - From).Rotation());
 		if (PC->GetViewTarget() != MenuCam) PC->SetViewTarget(MenuCam);
 	}
 }
@@ -408,8 +444,8 @@ void AStormHUD::DrawMenu(AStormGameMode* G)
 	switch (G->Screen)
 	{
 	case EScreen::Deliveries: Head = TEXT("DELIVERIES"); Under.Empty(); break;
-	case EScreen::Garage: Head = TEXT("GARAGE"); Under = TEXT("Upgrades fit both bikes"); break;
-	case EScreen::Settings: Head = TEXT("SETTINGS"); Under = TEXT("Left and right to change"); break;
+	case EScreen::Garage: Head = TEXT("GARAGE"); Under = TEXT("Upgrades fit everything you own"); break;
+	case EScreen::Settings: Head = TEXT("SETTINGS"); Under = G->Cursor == 5 && G->MenuLines().Num() == 7 ? TEXT("Starts again at the first delivery, with no coins") : TEXT("Left and right to change"); break;
 	case EScreen::Pause: Head = TEXT("PAUSED"); Under = Now.Name; break;
 	case EScreen::Result: Head = bWon ? FString(TEXT("THE BEACON IS LIT")) : G->LossReason; HeadColor = bWon ? Gold : Red; Under = Now.Name; break;
 	default: break;
@@ -484,10 +520,10 @@ void AStormHUD::DrawMenu(AStormGameMode* G)
 			auto Lv = [&](EPart Q) { return FMath::Min(G->Save->Level(Q) + (bNext && AStormGameMode::PartAt(G->Cursor, P) && P == Q ? 1 : 0), Top); };
 			switch (Bar)
 			{
-			case 0: return Shown.TopSpeed * FGarage::TopSpeed(Lv(EPart::Engine)) / (Fast.TopSpeed * FGarage::TopSpeed(Top));
+			case 0: return Shown.TopSpeed * FGarage::TopSpeed(Lv(EPart::Engine)) / (FBikeSpec::Get(3).TopSpeed * FGarage::TopSpeed(Top));
 			case 1: return Shown.HighSpeedTurn / Fast.HighSpeedTurn;
-			case 2: return Shown.Grip * (1.f - .30f * FGarage::WetLoss(Lv(EPart::Tyres))) / (Fast.Grip * (1.f - .30f * FGarage::WetLoss(Top)));
-			case 3: return FGarage::Breakage(Top) / (Shown.Shake * FGarage::Breakage(Lv(EPart::Padding)));
+			case 2: return Shown.Grip * (1.f - .45f * Shown.Weather * FGarage::WetLoss(Lv(EPart::Tyres))) / (Fast.Grip * (1.f - .45f * .35f * FGarage::WetLoss(Top)));
+			case 3: return .6f * FGarage::Breakage(Top) / (Shown.Shake * FGarage::Breakage(Lv(EPart::Padding)));
 			default: return FGarage::BoostDrain(Top) / FGarage::BoostDrain(Lv(EPart::Tank));
 			}
 		};
@@ -513,6 +549,9 @@ void AStormHUD::DrawMenu(AStormGameMode* G)
 		FString(D.Brief).ParseIntoArray(Brief, TEXT("|"));
 		for (int32 i = 0; i < Brief.Num(); ++i) Text(Brief[i], X, 318 + i * 38, 27, Dim);
 		if (D.Twist) Text(FString(D.Twist).ToUpper(), X, 392, 26, Gold);
+		// How far up the ladder this one is.
+		static const TCHAR* Hard[] = { TEXT("EASY"), TEXT("EASY"), TEXT("STEADY"), TEXT("STEADY"), TEXT("TRICKY"), TEXT("TRICKY"), TEXT("HARD"), TEXT("HARD"), TEXT("VERY HARD"), TEXT("THE HARDEST") };
+		Text(FString::Printf(TEXT("LEVEL %d     %s     %.1f KM     %d %s"), G->Cursor + 1, Hard[FMath::Min(G->Cursor, 9)], D.Long / 1000.f, D.Pieces.Num(), D.Pieces.Num() == 1 ? TEXT("BARRIER") : TEXT("BARRIERS")), X, 210, 25, Gold);
 		// Long routes take two lines.
 		FString Way[2];
 		const int32 Names = D.Stretches.Num(), First = Names > 5 ? (Names + 1) / 2 : Names;
@@ -546,6 +585,7 @@ void AStormHUD::DrawMenu(AStormGameMode* G)
 		Text(FString::Printf(TEXT("target %.0f"), FDelivery::CarefulCargo), 420, 476, 28, Dim);
 		Text(FString::Printf(TEXT("Score   %d"), G->Score), 120, 524, 34, Cream);
 		if (G->bNewBest) Text(TEXT("NEW BEST"), 120, 590, 34, Gold);
+		if (const FString Woke = G->WokeUp(); !Woke.IsEmpty()) Text(Woke, 120, 645, 25, FLinearColor(.55f, .95f, .65f));
 
 		const TPair<const TCHAR*, int32> Paid[] = { { TEXT("Delivery"), G->Pay.Fee }, { TEXT("Cargo"), G->Pay.Cargo }, { TEXT("Stunts"), G->Pay.Stunts }, { TEXT("Stars"), G->Pay.Stars }, { TEXT("New stars"), G->Pay.NewStars }, { TEXT("Bonuses"), G->Pay.Bonus } };
 		Text(TEXT("EARNED"), 900, 300, 26, Dim);
@@ -582,7 +622,11 @@ bool AStormGameMode::TestGarage()
 	const float Slow = FBikeSpec::Get(0).TopSpeed, Fast = FBikeSpec::Get(1).TopSpeed;
 	switch (GarageStep++)
 	{
-	case 0: Check(TEXT("starts on the title"), Screen == EScreen::Title); TestNext = Now + 2.0; break;
+	case 0:
+		// The opening film first, for a few seconds, then a key to skip it.
+		if (bIntro && IntroClock < 7.f) { --GarageStep; TestNext = Now + 0.2; break; }
+		if (bIntro) { Check(TEXT("film plays"), IntroShot == 1 && Screen == EScreen::None); Key(EKeys::SpaceBar); --GarageStep; TestNext = Now + 0.5; break; }
+		Check(TEXT("starts on the title"), Screen == EScreen::Title); TestNext = Now + 2.0; break;
 	case 1: Shot(TEXT("1title")); break;
 	case 2: Press(EMenuKey::Down); Key(EKeys::Down); break;
 	case 3: Key(EKeys::Enter); break;
@@ -621,7 +665,21 @@ bool AStormGameMode::TestGarage()
 	case 36: for (int32 i = 0; i < 5; ++i) Press(EMenuKey::Up); Key(EKeys::Left); break;
 	case 37: Check(TEXT("sidecar chosen again"), Cursor == 0 && Disk()->Bike == 0 && Near(Bike->TopSpeed, Slow * FGarage::TopSpeed(2)) && Save->Paint == 2); TestNext = Now + 1.0; break;
 	case 38: Shot(TEXT("g5sidecar")); break;
-	case 39: Key(EKeys::BackSpace); break;
+	case 39:
+	{
+		// The two dearer bikes on show, with a moment to turn into view.
+		static int32 Looked = 0;
+		if (Looked < 6)
+		{
+			--GarageStep;
+			if (Looked % 2 == 0) { for (int32 i = Looked ? 1 : 0; i < 2; ++i) Press(EMenuKey::Right); TestNext = Now + 0.8; }
+			else { Check(Looked == 1 ? TEXT("scrambler on show") : Looked == 3 ? TEXT("streamliner on show") : TEXT("car on show"), OnShow[(int32)ELook::Bike] == 2 + Looked / 2 && Save->Bike == 1); Shot(Looked == 1 ? TEXT("g6scram") : Looked == 3 ? TEXT("g7stream") : TEXT("g8car")); }
+			++Looked;
+			break;
+		}
+		Key(EKeys::BackSpace);
+		break;
+	}
 	case 40: Check(TEXT("back at the title"), Screen == EScreen::Title && Cursor == 2); Press(EMenuKey::Up); Key(EKeys::Up); break;
 	default: return false;
 	}
@@ -637,6 +695,21 @@ void AStormGameMode::TestMenu()
 	auto Key = [&](const FKey& K) { PC->InputKey(FInputKeyEventArgs::CreateSimulated(K, IE_Pressed, 1.f)); PC->InputKey(FInputKeyEventArgs::CreateSimulated(K, IE_Released, 0.f)); };
 	auto Shot = [&](const TCHAR* Name) { FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / FString::Printf(TEXT("StormShots/menu_%s.png"), Name), true, false); TestNext = Now + 0.8; };
 	auto Check = [&](const TCHAR* What, bool bOk) { if (!bOk) ++TestFails; UE_LOG(LogTemp, Display, TEXT("STORM menu %s: %s"), bOk ? TEXT("ok") : TEXT("FAILED"), What); };
+	if (bScene)
+	{
+		// The first scene line by line, the others straight past.
+		static int32 Part = 0;
+		TestNext = Now + 0.6;
+		if (Scene != 0) { Check(TEXT("scene belongs here"), Scene == Delivery + (State == ERunState::Won ? 10 : 0)); Key(EKeys::Escape); return; }
+		switch (Part++)
+		{
+		case 0: Check(TEXT("first scene plays"), SceneLine == 0 && OnSet[0] >= 0 && State == ERunState::Ready); Shot(TEXT("3scene")); break;
+		case 1: Key(EKeys::SpaceBar); break;
+		case 2: Check(TEXT("space brings the next line"), SceneLine == 1); Key(EKeys::Escape); break;
+		default: Check(TEXT("escape ends the scene"), false); break;
+		}
+		return;
+	}
 	if (TestStep == 0) { if (TestGarage()) return; TestStep = 8; TestS = Save->Coins; }
 	switch (TestStep++)
 	{
@@ -647,7 +720,7 @@ void AStormGameMode::TestMenu()
 	case 12: Check(TEXT("locked delivery stays shut"), Screen == EScreen::Deliveries && Cursor == 1 && LoadNext == INDEX_NONE); Shot(TEXT("3locked")); break;
 	case 13: Key(EKeys::Up); break;
 	case 14: Key(EKeys::Enter); break;
-	case 15: Check(TEXT("delivery 1 starts"), Screen == EScreen::None && Delivery == 0 && State == ERunState::Ready); Shot(TEXT("4ready")); break;
+	case 15: Check(TEXT("scene is remembered, and does not play twice"), (UStormSave::LoadFrom(SaveSlot)->Told & 1) && !TryScene(0) && World->Stage.IsEmpty()); Check(TEXT("delivery 1 starts"), Screen == EScreen::None && Delivery == 0 && State == ERunState::Ready); Shot(TEXT("4ready")); break;
 	case 16: PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::W, IE_Pressed, 1.f)); TestNext = Now + 2.5; break;
 	case 17: Check(TEXT("bike rides on W"), State == ERunState::Riding && Bike->SpeedKmh() > 20.f); Key(EKeys::P); break;
 	case 18: Check(TEXT("P pauses"), GetWorld()->IsPaused() && Screen == EScreen::Pause); TestS = RunTime; Shot(TEXT("5pause")); break;
@@ -661,17 +734,17 @@ void AStormGameMode::TestMenu()
 	case 26: ChangeSetting(3, 1); Check(TEXT("ghost turns off"), !Save->bGhost && !UStormSave::LoadFrom(SaveSlot)->bGhost); ChangeSetting(3, 1); Key(EKeys::BackSpace); break;
 	case 27: Check(TEXT("back to pause"), Screen == EScreen::Pause && GetWorld()->IsPaused()); Key(EKeys::Escape); break;
 	case 28: Check(TEXT("escape resumes"), !GetWorld()->IsPaused() && Screen == EScreen::None); TestS = RunTime; TestNext = Now + 1.0; break;
-	case 29: Check(TEXT("clock runs again"), RunTime > TestS); PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::W, IE_Released, 0.f)); RunTime = 90.f; Glass = 60.f; Finish(ERunState::Won); TestNext = Now + 6.5; break;
+	case 29: Check(TEXT("clock runs again"), RunTime > TestS); PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::W, IE_Released, 0.f)); RunTime = 50.f; Glass = 60.f; Finish(ERunState::Won); TestNext = Now + 6.5; break;
 	case 30: Check(TEXT("result: 2 stars, new best"), Screen == EScreen::Result && Stars == 2 && bNewBest && Pay.NewStars == 300 && UGameplayStatics::DoesSaveGameExist(GhostSlot(), 0) && Save->Coins == 450 + Pay.Total()); Shot(TEXT("7won")); break;
 	case 31: { const UStormSave* Disk = UStormSave::LoadFrom(SaveSlot); Check(TEXT("progress is on disk"), Disk->Best[0].Stars == 2 && Disk->Volume == Save->Volume && Disk->IsOpen(1) && !Disk->IsOpen(2)); Key(EKeys::Enter); break; }
-	case 32: Check(TEXT("next delivery is 2"), Delivery == 1 && World->Delivery == 1 && State == ERunState::Ready); State = ERunState::Riding; Damage(200.f); TestNext = Now + 2.5; break;
+	case 32: Check(TEXT("scenes 1, 2 and 11 seen, one street awake"), Save->Told == (1 | 2 | 1 << 10) && Wins() == 1); Check(TEXT("next delivery is 2"), Delivery == 1 && World->Delivery == 1 && State == ERunState::Ready); State = ERunState::Riding; Damage(200.f); TestNext = Now + 2.5; break;
 	case 33: Check(TEXT("lost screen"), Screen == EScreen::Result && State == ERunState::Lost && !Save->IsOpen(2)); Shot(TEXT("8lost")); break;
 	case 34: Key(EKeys::Down); break;
 	case 35: Key(EKeys::Enter); break;
 	case 36: Check(TEXT("garage from the result, delivery 2 waiting"), Screen == EScreen::Garage && Delivery == 1); Key(EKeys::BackSpace); break;
 	case 37: Check(TEXT("back at the title"), Screen == EScreen::Title && Cursor == 2); Press(EMenuKey::Up); Key(EKeys::Up); break;
 	case 38: Key(EKeys::Enter); break;
-	case 39: Check(TEXT("cursor on delivery 2"), Screen == EScreen::Deliveries && Cursor == 1); Key(EKeys::Up); break;
+	case 39: Check(TEXT("only the next delivery is open"), Save->IsOpen(0) && Save->IsOpen(1) && !Save->IsOpen(2) && !Save->IsOpen(5) && !Save->IsOpen(9)); Check(TEXT("cursor on delivery 2"), Screen == EScreen::Deliveries && Cursor == 1); Key(EKeys::Up); break;
 	case 40: Shot(TEXT("a_best")); break;
 	case 41: Key(EKeys::BackSpace); break;
 	case 42: Key(EKeys::Down); break;
@@ -686,18 +759,23 @@ void AStormGameMode::TestMenu()
 	case 51: { float L; const float At = World->Nearest(World->PlaceAt(World->Errands()[0].To[0]), L); Bike->PlaceAt(World, At, L * 0.7f); S = At; TestNext = Now + 1.2; break; }
 	case 52: Check(TEXT("job done, paid and saved"), Errand == INDEX_NONE && Save->JobsDone == 1 && Save->Coins >= TestS + 100 && UStormSave::LoadFrom(SaveSlot)->JobsDone == 1); Shot(TEXT("b4done")); break;
 	case 53: { TestS = Save->Coins; for (const FFind& X : World->Finds) if (X.Kind == FFind::Stash && X.At.Z < 100.f) { float L; const float At = World->Nearest(X.At, L); Bike->PlaceAt(World, At, L); S = At; break; } TestNext = Now + 1.0; break; }
-	case 54: Check(TEXT("parcel found and saved"), Save->Coins == TestS + 60 && FMath::CountBits((uint32)UStormSave::LoadFrom(SaveSlot)->Found) == 1); Shot(TEXT("b5parcel")); break;
-	case 55: Key(EKeys::P); break;
-	case 56: Check(TEXT("free ride pauses"), Screen == EScreen::Pause && GetWorld()->IsPaused()); Shot(TEXT("b6pause")); break;
-	case 57: Press(EMenuKey::Down); Key(EKeys::Enter); break;
-	case 58: Check(TEXT("back to Copper Row, parcel stays found"), Screen == EScreen::None && World->IsFree() && World->StreetAt(S) == 4 && !World->Finds[5].bShown); Key(EKeys::P); break;
-	case 59: Press(EMenuKey::Up); Key(EKeys::Enter); break;
-	case 60: Check(TEXT("leaving goes to the title in a delivery city"), Screen == EScreen::Title && !World->IsFree() && Delivery == 1); break;
+	case 54: Check(TEXT("parcel found and saved"), Save->Coins == TestS + 60 && FMath::CountBits((uint32)UStormSave::LoadFrom(SaveSlot)->Found) == 1); Shot(TEXT("b5parcel")); bBigMap = true; break;
+	case 55: Shot(TEXT("b7map")); TestNext = Now + 0.6; break;
+	case 56: bBigMap = false; Key(EKeys::P); break;
+	case 57: Check(TEXT("free ride pauses"), Screen == EScreen::Pause && GetWorld()->IsPaused()); Shot(TEXT("b6pause")); break;
+	case 58: Press(EMenuKey::Down); Key(EKeys::Enter); break;
+	case 59: Check(TEXT("back to Copper Row, parcel stays found"), Screen == EScreen::None && World->IsFree() && World->StreetAt(S) == 4 && !World->Finds[5].bShown); Key(EKeys::P); break;
+	case 60: Press(EMenuKey::Up); Key(EKeys::Enter); break;
+	case 61: Check(TEXT("leaving goes to the title in a delivery city"), Screen == EScreen::Title && !World->IsFree() && Delivery == 1); SettingsFrom = EScreen::Title; Open(EScreen::Settings, 5); break;
+	case 62: Key(EKeys::Enter); break;
+	case 63: Check(TEXT("new game asks first"), bSure && Save->Best[0].Stars == 2); Shot(TEXT("c1sure")); Key(EKeys::Enter); TestNext = Now + 2.5; break;
+	case 64: Check(TEXT("new game starts from nothing, the old one is kept"), Screen == EScreen::Title && Delivery == 0 && Save->Coins == 0 && !Save->IsOpen(1) && Save->Best[0].Stars == 0 && UStormSave::LoadFrom(SaveSlot + TEXT("Before"))->Best[0].Stars == 2); break;
 	default:
 		// Unreal saves the graphics level on the way out, so put back the one the test found.
 		if (TestQuality > 0) ChangeSetting(1, 1);
 		UE_LOG(LogTemp, Display, TEXT("STORM MENU RESULT %d failed"), TestFails);
 		UGameplayStatics::DeleteGameInSlot(SaveSlot, 0);
+		UGameplayStatics::DeleteGameInSlot(SaveSlot + TEXT("Before"), 0);
 		DropTestGhosts();
 		FPlatformMisc::RequestExit(false);
 		bMenuTest = false;

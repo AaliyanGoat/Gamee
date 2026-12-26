@@ -13,7 +13,9 @@ namespace
 	const FName DistrictTag(TEXT("Generated"));
 	/** How far buildings, and goods yards, reach back from the street. */
 	constexpr float RowDeep = 1300.f, YardDeep = 1650.f;
-	enum { Quay, Sidings, Steps, Mill, Copper, Lantern, Glass };
+	enum { Quay, Sidings, Steps, Mill, Copper, Lantern, Glass, Bakers, Needle, Smith, Soot, Rope, Candle, Grand, Brick, Parade, Tinker, Weaver, Pin, Cinder, Gate, Herring, Chapel, Thimble, Hob, Cut, Wax };
+	/** Which sides look out over the edge of the city. */
+	enum { NoEdge = 0, LeftOut = 1, RightOut = 2 };
 
 	/** Written in metres. Streets listed first own the corners where they meet later ones. */
 	struct FPlan
@@ -25,20 +27,46 @@ namespace
 		/** Humps: metres along, half length, height. */
 		TArray<FVector3f> Humps;
 		TArray<TPair<EZone, float>> Zones;
-		/** Carries on past the corner at both ends, to fill it. */
-		float Past = 0.f;
+		/** Carries on past the corner at its start and its end, to fill it. */
+		float Past = 0.f, PastTo = 0.f;
+		int32 Out = NoEdge;
+		/** Half the road and one pavement in cm, or 0 for the usual. */
+		float Half = 0.f, Walk = 0.f;
 	};
 
 	const TArray<FPlan>& Plans()
 	{
 		static const TArray<FPlan> P = {
-			{ TEXT("SALT QUAY"), { -330, 190 }, { 330, 190 }, {}, {}, { { EZone::Quay, 0.f } }, 9.5f },
-			{ TEXT("THE SIDINGS"), { -330, -200 }, { 330, -200 }, {}, {}, { { EZone::Yard, 0.f } }, 9.5f },
+			{ TEXT("SALT QUAY"), { -330, 190 }, { 330, 190 }, {}, {}, { { EZone::Quay, 0.f } }, 9.5f, 9.5f },
+			{ TEXT("THE SIDINGS"), { -330, -200 }, { 330, -200 }, {}, {}, { { EZone::Yard, 0.f } }, 9.5f, 9.5f },
 			{ TEXT("LOW STEPS"), { -330, -200 }, { -330, 190 }, { { 30, 0 }, { 100, 7 }, { 170, 0 } }, { { 295, 30, 2.6f } }, { { EZone::Steps, 0.f } } },
 			{ TEXT("FOUNDRY ROAD"), { 330, -200 }, { 330, 190 }, {}, {}, { { EZone::Steps, 0.f }, { EZone::Hall, 48.f }, { EZone::Steps, 152.f } } },
 			{ TEXT("COPPER ROW"), { -330, 0 }, { 330, 0 }, { { 225, 0 }, { 315, 11 }, { 405, 0 } }, {}, { { EZone::Market, 0.f } } },
 			{ TEXT("LANTERN ALLEY"), { -120, -200 }, { -120, 190 }, { { 20, 0 }, { 100, 13 }, { 180, 0 }, { 220, 0 }, { 295, -11 }, { 370, 0 } }, {}, { { EZone::Alley, 0.f } } },
-			{ TEXT("GLASS LANE"), { 90, -200 }, { 90, 190 }, { { 220, 0 }, { 295, 12 }, { 370, 0 } }, { { 100, 28, 3.f } }, { { EZone::Alley, 0.f } } } };
+			{ TEXT("GLASS LANE"), { 90, -200 }, { 90, 190 }, { { 220, 0 }, { 295, 12 }, { 370, 0 } }, { { 100, 28, 3.f } }, { { EZone::Alley, 0.f } } },
+			// Back lanes through the old blocks.
+			{ TEXT("BAKERS PASSAGE"), { -337, -100 }, { -133, -100 }, { { 20, 0 }, { 100, 8 }, { 180, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 330, 130 },
+			{ TEXT("NEEDLE LANE"), { -109, 95 }, { 78, 95 }, { { 20, 0 }, { 95, -6 }, { 165, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 280, 90 },
+			{ TEXT("BLACKSMITH LANE"), { 83.4, 60 }, { 330, 60 }, { { 30, 0 }, { 120, -8 }, { 215, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 390, 170 },
+			{ TEXT("SOOT ALLEY"), { 240, -200 }, { 240, 0 }, { { 25, 0 }, { 100, 11 }, { 170, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 310, 110 },
+			{ TEXT("THE ROPEWALK"), { -200, 0 }, { -200, 190 }, { { 25, 0 }, { 95, -7 }, { 160, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 430, 190 },
+			{ TEXT("CANDLE COURT"), { -126.5, -60 }, { 90, -60 }, { { 25, 0 }, { 105, 7 }, { 190, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 290, 100 },
+			// The new town, in the east: wide roads, laid out with a ruler.
+			{ TEXT("GRAND AVENUE"), { 330, 130 }, { 700, 130 }, {}, {}, { { EZone::Market, 0.f } }, 0, 13.2f, RightOut, 1050, 480 },
+			{ TEXT("BRICKFIELD ROAD"), { 450, -170 }, { 700, -170 }, {}, {}, { { EZone::Steps, 0.f } }, 8.9f, 13.2f, LeftOut, 720, 330 },
+			{ TEXT("EAST PARADE"), { 700, -170 }, { 700, 130 }, {}, {}, { { EZone::Steps, 0.f } }, 0, 0, LeftOut, 900, 420 },
+			{ TEXT("TINKER STREET"), { 450, -170 }, { 450, 130 }, {}, {}, { { EZone::Steps, 0.f } }, 0, 0, NoEdge, 600, 290 },
+			{ TEXT("WEAVER STREET"), { 330, -20 }, { 700, -20 }, {}, { { 185, 28, 2.6f } }, { { EZone::Market, 0.f } }, 0, 0, NoEdge, 640, 360 },
+			{ TEXT("PIN ALLEY"), { 575, -20 }, { 575, 130 }, { { 25, 0 }, { 70, 6 }, { 115, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 300, 100 },
+			{ TEXT("CINDER LANE"), { 450, -95 }, { 700, -95 }, { { 25, 0 }, { 125, -9 }, { 225, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 400, 170 },
+			// The old quarter, in the west: small, crooked and close.
+			{ TEXT("WEST GATE ROAD"), { -600, -150 }, { -600, 150 }, {}, {}, { { EZone::Steps, 0.f } }, 4.7f, 9.5f, RightOut, 820, 380 },
+			{ TEXT("HERRING STREET"), { -600, 150 }, { -330, 150 }, {}, {}, { { EZone::Steps, 0.f } }, 0, 0, RightOut, 620, 330 },
+			{ TEXT("CHAPEL ROAD"), { -600, 0 }, { -330, 0 }, {}, { { 112, 24, 2.4f } }, { { EZone::Market, 0.f } }, 0, 0, NoEdge, 700, 420 },
+			{ TEXT("THIMBLE ALLEY"), { -600, -150 }, { -331.4, -150 }, { { 15, 0 }, { 75, 7 }, { 138, 0 }, { 162, 0 }, { 210, -7 }, { 255, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, LeftOut, 340, 130 },
+			{ TEXT("HOB LANE"), { -450, -150 }, { -450, 150 }, { { 10, 0 }, { 38, -5 }, { 66, 0 }, { 165, 0 }, { 225, 9 }, { 285, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 420, 190 },
+			{ TEXT("CUTPURSE ROW"), { -525, 0 }, { -525, 150 }, { { 20, 0 }, { 75, 6 }, { 130, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 280, 90 },
+			{ TEXT("WAX LANE"), { -600, -75 }, { -450, -75 }, { { 20, 0 }, { 75, -6 }, { 130, 0 } }, {}, { { EZone::Alley, 0.f } }, 0, 0, NoEdge, 310, 110 } };
 		return P;
 	}
 
@@ -51,7 +79,8 @@ namespace
 	}
 
 	/** Ramps up one side and down the other, so they work both ways. Street, metres along, cm right of the middle. */
-	const FPlace Ramps[] = { { Quay, 105, 0 }, { Quay, 535, 0 }, { Sidings, 110, 0 }, { Sidings, 315, 0 }, { Sidings, 545, 0 }, { Copper, 105, 0 }, { Copper, 540, 0 }, { Steps, 105, 0 }, { Mill, 300, 0 } };
+	const FPlace Ramps[] = { { Quay, 105, 0 }, { Quay, 535, 0 }, { Sidings, 110, 0 }, { Sidings, 315, 0 }, { Sidings, 545, 0 }, { Copper, 105, 0 }, { Copper, 540, 0 }, { Steps, 105, 0 }, { Mill, 300, 0 },
+		{ Grand, 60, 0 }, { Grand, 320, 0 }, { Brick, 125, 0 }, { Parade, 230, 0 }, { Gate, 112, 0 }, { Herring, 215, 0 } };
 
 	const FPlace Stashed[] = {
 		// In the air over the ramps and humps.
@@ -59,10 +88,14 @@ namespace
 		// Behind stalls, in corners and at the water's edge.
 		{ Quay, 20, 770, 70 }, { Quay, 330, 780, 70 }, { Quay, 640, 780, 70 }, { Sidings, 8, -690, 70 }, { Sidings, 262, 700, 70 }, { Sidings, 652, -690, 70 },
 		{ Steps, 62, 880, 70 }, { Steps, 245, -880, 70 }, { Mill, 100, 620, 70 }, { Mill, 250, -880, 70 }, { Copper, 160, -1050, 70 },
-		{ Copper, 372, 1050, 70 }, { Lantern, 62, -560, 70 }, { Lantern, 300, 560, 70 }, { Glass, 330, -560, 70 } };
+		{ Copper, 372, 1050, 70 }, { Lantern, 62, -560, 70 }, { Lantern, 300, 560, 70 }, { Glass, 330, -560, 70 },
+		// In the lanes and the two new quarters.
+		{ Grand, 320, 0, 280 }, { Weaver, 150, -560, 70 }, { Needle, 95, 300, 70 }, { Soot, 100, -350, 70 }, { Brick, 200, -980, 70 },
+		{ Pin, 70, 340, 70 }, { Cinder, 200, 500, 70 }, { Cut, 75, -310, 70 }, { Thimble, 75, -400, 70 }, { Gate, 285, 1120, 70 } };
 
 	/** Cans of boost and tool boxes, which come back after a while. */
-	const FPlace Cans[] = { { Copper, 60, 260 }, { Quay, 270, -300 }, { Sidings, 200, 300 }, { Mill, 215, 260 }, { Lantern, 250, 0 }, { Copper, 470, -260 }, { Quay, 590, 300 }, { Sidings, 480, -300 }, { Steps, 215, -260 }, { Glass, 60, 0 } };
+	const FPlace Cans[] = { { Copper, 60, 260 }, { Quay, 270, -300 }, { Sidings, 200, 300 }, { Mill, 215, 260 }, { Lantern, 250, 0 }, { Copper, 470, -260 }, { Quay, 590, 300 }, { Sidings, 480, -300 }, { Steps, 215, -260 }, { Glass, 60, 0 },
+		{ Grand, 180, 400 }, { Parade, 60, -350 }, { Brick, 60, 300 }, { Weaver, 60, -260 }, { Smith, 120, 0 }, { Gate, 200, 300 }, { Chapel, 210, -260 }, { Herring, 120, 240 }, { Hob, 110, 0 } };
 }
 
 const TArray<FErrand>& AStormWorld::Errands()
@@ -77,7 +110,17 @@ const TArray<FErrand>& AStormWorld::Errands()
 		{ TEXT("DOCK RACE"), TEXT("Once round the big ring. The harbour master holds the watch."), EErrand::Round, { Quay, 470, -780 }, { { Quay, 100, 0 }, { Steps, 200, 0 }, { Sidings, 100, 0 }, { Sidings, 560, 0 }, { Mill, 200, 0 }, { Quay, 560, 0 } }, .86f, 320 },
 		{ TEXT("CASTINGS"), TEXT("Two castings, still warm. The yard crane is waiting."), EErrand::Carry, { Mill, 180, 690 }, { { Sidings, 360, -520 } }, 0, 160 },
 		{ TEXT("NIGHT POST"), TEXT("Three doors, one bag of letters. No need to stop."), EErrand::Round, { Sidings, 470, 740 }, { { Glass, 60, 0 }, { Copper, 540, 0 }, { Mill, 330, 0 } }, .95f, 240 },
-		{ TEXT("THE BIG SHOW"), TEXT("There is a crowd on the quay and nothing to look at. Give them a show."), EErrand::Show, { Quay, 250, -780 }, {}, 2000.f, 380 } };
+		{ TEXT("THE BIG SHOW"), TEXT("There is a crowd on the quay and nothing to look at. Give them a show."), EErrand::Show, { Quay, 250, -780 }, {}, 2000.f, 380 },
+		{ TEXT("COPPER SPRINT"), TEXT("Three of us, once round the block for money. You in?"), EErrand::Race, { Copper, 262, -780 }, { { Copper, 380 }, { Glass, 330 }, { Quay, 270 }, { Lantern, 290 }, { Copper, 262 } }, 1.f, 350, false, 1 },
+		{ TEXT("ALLEY CATS"), TEXT("Tight corners and no brakes. That is the whole rule book."), EErrand::Race, { Glass, 130, -510 }, { { Glass, 300 }, { Quay, 300 }, { Lantern, 300 }, { Lantern, 60 }, { Sidings, 330 }, { Glass, 130 } }, 1.f, 420, false, 3 },
+		{ TEXT("THE BIG RING"), TEXT("Quay, Foundry Road, the Sidings, Low Steps. Flat out all the way."), EErrand::Race, { Sidings, 240, -520 }, { { Sidings, 560 }, { Mill, 200 }, { Quay, 560 }, { Quay, 100 }, { Steps, 200 }, { Sidings, 100 }, { Sidings, 240 } }, 1.f, 600, false, 5 },
+		{ TEXT("MIDNIGHT RUN"), TEXT("We only ride after dark. Winner takes the lot."), EErrand::Race, { Quay, 300, -780 }, { { Quay, 560 }, { Mill, 300 }, { Copper, 500 }, { Copper, 120 }, { Steps, 300 }, { Quay, 100 }, { Quay, 300 } }, 1.f, 900, true, 8 },
+		{ TEXT("THE WEDDING CAKE"), TEXT("Four floors of icing for East Parade. If it leans, so do you."), EErrand::Carry, { Weaver, 60, 780 }, { { Parade, 265, -1080 } }, 1.f, 300 },
+		{ TEXT("CANDLES FOR THE CHAPEL"), TEXT("Two boxes, from the fish street to the chapel door. They are waiting to begin."), EErrand::Carry, { Herring, 120, 780 }, { { Chapel, 45, -900 } }, 0, 180 },
+		{ TEXT("BACK ALLEY POST"), TEXT("Nobody takes a bike down there. That is why it pays."), EErrand::Round, { Bakers, 60, 380 }, { { Bakers, 150, 0 }, { Candle, 110, 0 }, { Soot, 90, 0 }, { Smith, 120, 0 }, { Needle, 90, 0 } }, 1.1f, 340 },
+		{ TEXT("THE GRAND PARADE"), TEXT("Half the new town is out for a walk. Wake them up."), EErrand::Show, { Grand, 200, -1280 }, {}, 1600.f, 320 },
+		{ TEXT("NEW TOWN CUP"), TEXT("Wide roads, long straights. Once round, first home."), EErrand::Race, { Grand, 28, -1280 }, { { Grand, 330 }, { Parade, 90 }, { Brick, 120 }, { Tinker, 150 }, { Grand, 28 } }, 1.f, 700, false, 6 },
+		{ TEXT("OLD QUARTER SCRAMBLE"), TEXT("If you can touch both walls, you are on the right road."), EErrand::Race, { Chapel, 235, 900 }, { { Chapel, 190 }, { Hob, 240 }, { Herring, 60 }, { Gate, 200 }, { Wax, 75 }, { Hob, 110 }, { Chapel, 235 } }, 1.f, 750, false, 4 } };
 	return E;
 }
 
@@ -108,11 +151,11 @@ void AStormWorld::BuildStreets()
 		const FVector2D Line = X.To - X.From;
 		const float Long = Line.Size();
 		const FVector T0(Line / Long, 0.f), R0 = FVector::CrossProduct(FVector::UpVector, T0);
-		const int32 First = Route.Num(), N = FMath::CeilToInt((Long + 2.f * X.Past) / 3.f);
-		FStreet Me{ X.Name, S, S, S, First, 0 };
+		const int32 First = Route.Num(), N = FMath::CeilToInt((Long + X.Past + X.PastTo) / 3.f);
+		FStreet Me{ X.Name, S, S, S, First, 0, X.Half, X.Walk };
 		for (int32 i = 0; i <= N; ++i)
 		{
-			const float At = FMath::Lerp(-X.Past, Long + X.Past, (float)i / N);
+			const float At = FMath::Lerp(-X.Past, Long + X.PastTo, (float)i / N);
 			float Up = 0.f;
 			for (const FVector3f& H : X.Humps) if (FMath::Abs(At - H.X) < H.Y) Up += H.Z * 0.5f * (1.f + FMath::Cos(PI * (At - H.X) / H.Y));
 			FRoutePoint Q;
@@ -171,8 +214,16 @@ void AStormWorld::BuildStreets()
 
 int32 AStormWorld::StreetAt(float S) const
 {
-	for (int32 i = 0; i < Streets.Num() - 1; ++i) if (S < (Streets[i].To + Streets[i + 1].From) * 0.5f) return i;
-	return Streets.Num() - 1;
+	int32 Lo = 0, Hi = Streets.Num() - 1;
+	while (Lo < Hi) { const int32 M = (Lo + Hi) / 2; if (S < (Streets[M].To + Streets[M + 1].From) * 0.5f) Hi = M; else Lo = M + 1; }
+	return Lo;
+}
+
+int32 AStormWorld::WakesWith(int32 Street)
+{
+	static const int32 With[] = { Quay, Sidings, Steps, Mill, Copper, Lantern, Glass, Steps, Lantern, Glass, Mill, Quay, Lantern, Mill, Sidings, Quay, Mill, Copper, Glass, Sidings, Steps, Quay, Copper, Steps, Lantern, Lantern, Glass };
+	static_assert(UE_ARRAY_COUNT(With) == Wax + 1);
+	return With[FMath::Clamp(Street, 0, (int32)Wax)];
 }
 
 float AStormWorld::PlaceS(const FPlace& X) const { return FMath::Clamp(Streets[X.Street].Start + X.Along * 100.f, Streets[X.Street].From, Streets[X.Street].To); }
@@ -325,10 +376,11 @@ void AStormWorld::EndWall(float S, float Dir, float Side, float Lat, float Depth
 		if (Z + 170.f > Height) continue;
 		for (int32 c = 0; c < Cols; ++c)
 		{
-			const bool bLit = Rng.FRand() < Job().Mood.LitWindows;
+			const float Lit = Rng.FRand();
+			const bool bLit = Lit < Job().Mood.LitWindows, bDusk = !bLit && Lit < (IsAwake(S) ? 0.58f : 0.24f);
 			const float Y = (Lat + (c + 0.5f) * Depth / Cols) * Side;
-			if (f) Put(bLit ? WindowLit : Window, S + 7.f * Dir, Y, Z - 4.f, FVector(214, 17, 159), 90.f * Dir);
-			else Put(bLit ? ShopLit : Shop, S + 6.f * Dir, Y, 6.f, FVector(170, 22, 262), 90.f * Dir);
+			if (f) Put(bLit ? WindowLit : bDusk ? WindowDusk : Window, S + 7.f * Dir, Y, Z - 4.f, FVector(214, 17, 159), 90.f * Dir);
+			else Put(bLit ? ShopLit : bDusk ? ShopDusk : Shop, S + 6.f * Dir, Y, 6.f, FVector(170, 22, 262), 90.f * Dir);
 		}
 	}
 }
@@ -393,7 +445,7 @@ bool AStormWorld::NearPlace(float S, float Room) const
 	for (const FErrand& E : Errands()) { if (Hit(E.From)) return true; for (const FPlace& X : E.To) if (Hit(X)) return true; }
 	for (const FPlace& X : Stashed) if (Hit(X)) return true;
 	for (const FPlace& X : Cans) if (Hit(X)) return true;
-	return false;
+	return NearStormPlace(S, Room);
 }
 
 void AStormWorld::BuildDistrict()
@@ -401,9 +453,9 @@ void AStormWorld::BuildDistrict()
 	// ---- the ground: the lower city far below, and the block the district stands on
 	auto Box = [this](EGroup G, FVector Low, FVector High) { Pending[G].Add(FTransform(FQuat::Identity, (Low + High) * 0.5f, (High - Low) / 100.f)); };
 	Box(Ground, FVector(-300000, -300000, -4400), FVector(300000, 300000, -4300));
-	Box(Ground, FVector(-33900, -20700, -4290), FVector(33900, 19700, -12));
+	Box(Ground, FVector(-61500, -20700, -4290), FVector(71600, 19700, -12));
 	// Nothing ever falls through, whatever happens at a corner.
-	Box(Guard, FVector(-36000, -23000, -400), FVector(36000, 22000, -40));
+	Box(Guard, FVector(-64000, -23000, -400), FVector(74000, 22000, -40));
 
 	// ---- smooth invisible edges, open where another street comes in
 	for (int32 k = 0; k < Streets.Num(); ++k)
@@ -418,8 +470,9 @@ void AStormWorld::BuildDistrict()
 			for (int32 j = 0; j < Streets.Num() && !bOpen; ++j) if (float Lat; j != k) { const float At = ProjectOn(j, P + R * L, Lat); bOpen = Inside(j, At, Lat, -40.f); }
 			if (!bOpen) Put(Guard, S, L, -50.f, FVector(204, 40, 500));
 		}
-		if (Plans()[k].Past > 0.f) for (float S : { X.From + 10.f, X.To - 10.f })
+		for (float S : { X.From + 10.f, X.To - 10.f })
 		{
+			if ((S < X.From + 20.f ? Plans()[k].Past : Plans()[k].PastTo) <= 0.f) continue;
 			const float W = 2.f * (HalfWidth(S) + Shoulder(S)) + 80.f;
 			Put(Guard, S, 0.f, -50.f, FVector(40, W, 500));
 			Put(Trim, S, 0.f, -300.f, FVector(50, W, 395));
@@ -435,7 +488,7 @@ void AStormWorld::BuildDistrict()
 		if (Z.Zone == EZone::Quay) BuildQuay(Z);
 		const bool bAlley = Z.Zone == EZone::Alley;
 		if (!bAlley && Z.Zone != EZone::Market && Z.Zone != EZone::Steps) continue;
-		for (float Side : { -1.f, 1.f }) BuildRow(Z, Side, (k == Steps && Side > 0.f) || (k == Mill && Side < 0.f));
+		for (float Side : { -1.f, 1.f }) BuildRow(Z, Side, (Plans()[k].Out & (Side > 0.f ? RightOut : LeftOut)) != 0);
 		for (float S = Z.From + 400.f; S < Z.To - 300.f; S += Rng.FRandRange(bAlley ? 620.f : 900.f, bAlley ? 1000.f : 1500.f))
 		{
 			if (NearCrossing(S, 450.f)) continue;
@@ -443,7 +496,7 @@ void AStormWorld::BuildDistrict()
 			if (!bAlley)
 			{
 				for (int32 c = 0; c < 3; ++c) Put(Cable, S + c * 60.f, 0.f, 700.f + c * 55.f, FVector(4, 2.f * L + 200, 4), Rng.FRandRange(-9, 9));
-				if (Rng.FRand() < 0.5f) Put((EGroup)(Canopy0 + Rng.RandRange(0, 2)), S, Rng.FRandRange(-250, 250), 640.f, FVector(420, L * 1.1f, 75), 0.f, 0.f, Rng.FRandRange(-5, 5));
+				if (HalfWidth(S) < 800.f && Rng.FRand() < 0.5f) Put((EGroup)(Canopy0 + Rng.RandRange(0, 2)), S, Rng.FRandRange(-250, 250), 640.f, FVector(420, L * 1.1f, 75), 0.f, 0.f, Rng.FRandRange(-5, 5));
 				continue;
 			}
 			const float H = Rng.FRandRange(520.f, 760.f), What = Rng.FRand();
@@ -454,6 +507,19 @@ void AStormWorld::BuildDistrict()
 		}
 	}
 
+	// The avenue: lamps down both kerbs and two pairs of tram rails.
+	{
+		const FStreet& X = Streets[Grand];
+		int32 k = 0;
+		for (float S = X.From + 900.f; S < X.To - 1500.f; S += 1800.f, ++k) for (float Side : { -1.f, 1.f })
+		{
+			if (NearCrossing(S, 250.f)) continue;
+			Put(LampPost, S, (HalfWidth(S) + 30.f) * Side, 0.f, FVector(68, 191, 627), Side > 0.f ? 180.f : 0.f);
+			if ((k % 2 == 0) == (Side > 0.f)) AddLight(S, (HalfWidth(S) - 120.f) * Side, 560.f, FLinearColor(1.f, .74f, .46f), 5.f, 1700.f);
+		}
+		for (float S = X.From + 1400.f; S < X.To - 1500.f; S += 390.f) for (float Y : { -330.f, -186.f, 186.f, 330.f }) Put(Metal, S, Y, -9.f, FVector(396, 9, 11));
+	}
+
 	// A lamp at every corner, so junctions can be seen from a way off.
 	for (const FGap& X : Gaps)
 	{
@@ -462,10 +528,12 @@ void AStormWorld::BuildDistrict()
 		Put(LampPost, S, L * Side, 0.f, FVector(68, 191, 627), Side > 0.f ? 180.f : 0.f);
 		AddLight(S, (L - 130.f) * Side, 560.f, FLinearColor(1.f, .70f, .40f), 6.f, 1700.f);
 	}
-	for (const FPlace& X : { FPlace{ Lantern, 100 }, FPlace{ Lantern, 300 }, FPlace{ Glass, 100 }, FPlace{ Glass, 300 }, FPlace{ Copper, 315 }, FPlace{ Steps, 295 } }) AddLight(PlaceS(X), 0.f, 520.f, FLinearColor(1.f, .60f, .28f), 5.f, 1700.f);
+	for (const FPlace& X : { FPlace{ Lantern, 100 }, FPlace{ Lantern, 300 }, FPlace{ Glass, 100 }, FPlace{ Glass, 300 }, FPlace{ Copper, 315 }, FPlace{ Steps, 295 }, FPlace{ Bakers, 100 }, FPlace{ Needle, 95 }, FPlace{ Smith, 120 }, FPlace{ Soot, 100 }, FPlace{ Rope, 95 }, FPlace{ Candle, 105 },
+		FPlace{ Weaver, 185 }, FPlace{ Pin, 75 }, FPlace{ Cinder, 125 }, FPlace{ Thimble, 75 }, FPlace{ Thimble, 210 }, FPlace{ Hob, 225 }, FPlace{ Cut, 75 }, FPlace{ Wax, 75 }, FPlace{ Tinker, 60 }, FPlace{ Tinker, 220 }, FPlace{ Brick, 125 },
+		FPlace{ Parade, 75 }, FPlace{ Parade, 230 }, FPlace{ Gate, 112 }, FPlace{ Gate, 225 }, FPlace{ Herring, 210 }, FPlace{ Chapel, 210 } }) AddLight(PlaceS(X), 0.f, 520.f, FLinearColor(1.f, .60f, .28f), 5.f, 1700.f);
 
 	// ---- the insides of the blocks, and the city beyond
-	for (float X = -30000.f; X <= 30000.f; X += 2300.f) for (float Y = -18000.f; Y <= 17000.f; Y += 2300.f)
+	for (float X = -58000.f; X <= 68000.f; X += 2300.f) for (float Y = -18000.f; Y <= 17000.f; Y += 2300.f)
 	{
 		const FVector At(X + Rng.FRandRange(-250.f, 250.f), Y + Rng.FRandRange(-250.f, 250.f), 0.f);
 		const FVector Size(Rng.FRandRange(1300.f, 2000.f), Rng.FRandRange(1300.f, 2000.f), Rng.FRandRange(700.f, 2500.f));
@@ -480,11 +548,11 @@ void AStormWorld::BuildDistrict()
 		Box((EGroup)(Far0 + Rng.RandRange(0, 1)), At - FVector(Size.X, Size.Y, 40.f) * 0.5f, At + FVector(Size.X * 0.5f, Size.Y * 0.5f, Size.Z));
 		if (Rng.FRand() < 0.5f) Box(Trim, At + FVector(-300, -300, Size.Z), At + FVector(300, 300, Size.Z + 320.f));
 	}
-	for (int32 i = 0; i < 430; ++i)
+	for (int32 i = 0; i < 760; ++i)
 	{
-		const FVector At(Rng.FRandRange(-62000.f, 62000.f), Rng.FRandRange(-50000.f, 45000.f), -4200.f);
+		const FVector At(Rng.FRandRange(-98000.f, 108000.f), Rng.FRandRange(-50000.f, 45000.f), -4200.f);
 		const FVector Size(Rng.FRandRange(900, 2400), Rng.FRandRange(900, 2400), Rng.FRandRange(1500, 5200));
-		if ((FMath::Abs(At.X) < 38500.f && At.Y > -25500.f) || At.Y > 17000.f) continue;
+		if ((At.X > -66500.f && At.X < 76500.f && At.Y > -25500.f) || At.Y > 17000.f) continue;
 		Box((EGroup)(Far0 + Rng.RandRange(0, 1)), At - FVector(Size.X, Size.Y, 0.f) * 0.5f, At + FVector(Size.X * 0.5f, Size.Y * 0.5f, Size.Z));
 	}
 	// The harbour carries on past both ends of the quay.
@@ -508,7 +576,7 @@ void AStormWorld::BuildDistrict()
 		const float Gap = Z.Zone == EZone::Alley ? 5200.f : 3500.f;
 		for (float S = Z.From + 1500.f; S < Z.To - 1000.f; S += Rng.FRandRange(Gap * 0.7f, Gap * 1.3f))
 		{
-			if (NearCrossing(S, 1200.f) || HasRamp(S, 2200.f) || NearPlace(S, 700.f) || FMath::Abs(S - PlaceS({ Copper, 48.f })) < 1800.f) continue;
+			if (HalfWidth(S) < 360.f || NearCrossing(S, 1200.f) || HasRamp(S, 2200.f) || NearPlace(S, 700.f) || FMath::Abs(S - PlaceS({ Copper, 48.f })) < 1800.f) continue;
 			const float H = FMath::Max(LaneLat(S) - 217.f, 60.f), Lat = Rng.FRandRange(-H, H);
 			if (Rng.FRand() < 0.5f)
 			{
@@ -530,15 +598,19 @@ void AStormWorld::BuildDistrict()
 	}
 	BuildPieces(); // none stand here, but it makes ready the sparks and dust
 	BuildLaps();
+	BuildRacers();
+	BuildStormPlaces();
+	MakeBeam(FTransform(LanternAt[0]), LanternAt[0]);
 	BuildFinds();
 }
 
-// ---------------------------------------------------------------- traffic: round the ring, both ways
+// ---------------------------------------------------------------- traffic: round the old ring and the new town's, both ways
 
 void AStormWorld::BuildLaps()
 {
-	const TPair<int32, float> Legs[2][4] = { { { Sidings, 1.f }, { Mill, 1.f }, { Quay, -1.f }, { Steps, -1.f } }, { { Sidings, -1.f }, { Steps, 1.f }, { Quay, 1.f }, { Mill, -1.f } } };
-	for (int32 l = 0; l < 2; ++l)
+	const TPair<int32, float> Legs[LapCount][4] = { { { Sidings, 1.f }, { Mill, 1.f }, { Quay, -1.f }, { Steps, -1.f } }, { { Sidings, -1.f }, { Steps, 1.f }, { Quay, 1.f }, { Mill, -1.f } },
+		{ { Brick, 1.f }, { Parade, 1.f }, { Grand, -1.f }, { Tinker, -1.f } }, { { Brick, -1.f }, { Tinker, 1.f }, { Grand, 1.f }, { Parade, -1.f } } };
+	for (int32 l = 0; l < LapCount; ++l)
 	{
 		FLap& Lap = Laps[l];
 		Lap = FLap();
@@ -553,7 +625,7 @@ void AStormWorld::BuildLaps()
 		}
 		for (float U = Rng.FRandRange(0.f, 9000.f); U < Lap.Long - 9000.f; U += Rng.FRandRange(0.8f, 1.2f) * Job().TruckGap)
 		{
-			AddTruck(0.f, l ? -1.f : 1.f, 0.f, 0.f);
+			AddTruck(0.f, l % 2 ? -1.f : 1.f, 0.f, 0.f);
 			Trucks.Last().Lap = l;
 			Trucks.Last().U = U;
 		}
@@ -592,7 +664,7 @@ void AStormWorld::OnLap(const FLap& Lap, float U, FVector& P, FVector& Fwd, floa
 
 void AStormWorld::UpdateLaps(float Dt)
 {
-	TArray<FTransform> X[2], W;
+	TArray<FTransform> X[4], W[2];
 	for (int32 i = 0; i < Trucks.Num(); ++i)
 	{
 		FTruck& T = Trucks[i];
@@ -627,7 +699,7 @@ void AStormWorld::UpdateLaps(float Dt)
 		}
 		T.Speed = FMath::FInterpConstantTo(T.Speed, Want, Dt, Want < T.Speed ? 900.f : 220.f);
 		T.U = FMath::Fmod(T.U + T.Speed * Dt, Lap.Long);
-		T.Spin = FMath::Fmod(T.Spin - FMath::RadiansToDegrees(T.Speed * Dt / 46.f), 360.f);
+		T.Spin = FMath::Fmod(T.Spin - FMath::RadiansToDegrees(T.Speed * Dt / (T.bCar ? 32.f : 46.f)), 360.f);
 
 		OnLap(Lap, T.U, P, Fwd, T.S, Dir, bTurning);
 		T.Dir = Dir;
@@ -668,7 +740,7 @@ void AStormWorld::BuildFreeCrowd()
 	for (const FRoadStretch& Z : Stretches)
 	{
 		const float PerMetre = Z.Zone == EZone::Market ? .85f : Z.Zone == EZone::Steps ? .45f : Z.Zone == EZone::Alley ? .38f : Z.Zone == EZone::Hall ? 0.f : .13f;
-		for (int32 Left = FMath::RoundToInt((Z.To - Z.From) / 100.f * PerMetre), Tries = Left * 3; Left > 0 && Tries > 0; --Tries)
+		for (int32 Left = FMath::RoundToInt((Z.To - Z.From) / 100.f * PerMetre * (IsAwake((Z.From + Z.To) * 0.5f) ? 1.f : 0.3f)), Tries = Left * 3; Left > 0 && Tries > 0; --Tries)
 		{
 			const float S = Rng.FRandRange(Z.From + 200.f, Z.To - 200.f), Side = Rng.FRand() < 0.5f ? -1.f : 1.f, H = HalfWidth(S), Dice = Rng.FRand();
 			const float Kerb = H + 25.f, Inner = H + FMath::Max(Shoulder(S) - 190.f, 60.f);
@@ -678,7 +750,7 @@ void AStormWorld::BuildFreeCrowd()
 			if (bWalk)
 			{
 				const bool bRoad = Dice < (Z.Zone == EZone::Market ? 0.10f : 0.05f);
-				Add(S, Side * (bRoad ? Rng.FRandRange(H * 0.4f, H) : FMath::Lerp(Kerb, Inner, Rng.FRand())), Rng.FRandRange(75.f, 150.f) * (Rng.FRand() < 0.5f ? -1.f : 1.f), 0.f, EHabit::Walk);
+				Add(S, Side * (bRoad ? Rng.FRandRange(H * 0.4f, H) : FMath::Lerp(Kerb, NoEdge, Rng.FRand())), Rng.FRandRange(75.f, 150.f) * (Rng.FRand() < 0.5f ? -1.f : 1.f), 0.f, EHabit::Walk);
 				--Left;
 				continue;
 			}
@@ -768,6 +840,22 @@ void AStormWorld::BuildFinds()
 		Thing(Cube, At + FVector(0, 0, 330.f), FVector(6, 6, 60), FRotator::ZeroRotator, Gold, 26000.f);
 		Add(FFind::Giver, At + FVector(0, 0, 265.f), First);
 	}
+	// Roofs to hide under, marked only while there is a storm about.
+	for (int32 i = 0; i < CoverCount(); ++i)
+	{
+		const FVector At = PlaceAt(CoverPlace(i));
+		// An outline on the ground.
+		const FRotator Turn(0.f, Route[Streets[CoverPlace(i).Street].First].T.Rotation().Yaw, 0.f);
+		const int32 First = PickupParts.Num();
+		for (float A : { -1.f, 1.f })
+		{
+			Thing(Cube, At + FVector(0, 0, 4.f) + Turn.RotateVector(FVector(0.f, A * 172.f, 0.f)), FVector(560, 12, 4), Turn, Blue, 0.f);
+			Thing(Cube, At + FVector(0, 0, 4.f) + Turn.RotateVector(FVector(A * 274.f, 0.f, 0.f)), FVector(12, 340, 4), Turn, Blue, 0.f);
+		}
+		Thing(Cube, At + FVector(0, 0, 2100.f), FVector(26, 26, 3400), FRotator::ZeroRotator, Blue, 0.f);
+		Add(FFind::Cover, At, First);
+		ShowFind(Finds.Last(), false);
+	}
 	// The mark for where to go next. Its column stands above the roofs.
 	const int32 First = Thing(Cube, FVector::ZeroVector, FVector(300, 300, 4), FRotator::ZeroRotator, Green, 0.f);
 	Thing(Cube, FVector(0, 0, 2400.f), FVector(26, 26, 4000), FRotator::ZeroRotator, Green, 0.f);
@@ -798,7 +886,7 @@ void AStormWorld::UpdateFinds(float Dt)
 	for (FFind& X : Finds)
 	{
 		if (X.Back > 0.f && (X.Back -= Dt) <= 0.f) ShowFind(X, true);
-		if (!X.bShown || X.Kind == FFind::Goal || FVector::DistSquared2D(X.At, RiderAt) > FMath::Square(12000.f)) continue;
+		if (!X.bShown || X.Kind == FFind::Goal || X.Kind == FFind::Cover || FVector::DistSquared2D(X.At, RiderAt) > FMath::Square(12000.f)) continue;
 		PickupParts[X.First]->SetWorldLocationAndRotation(X.At + FVector(0, 0, 9.f * FMath::Sin(PickupClock * 2.4f + X.First)), FRotator(X.Kind == FFind::Giver ? 45.f : 0.f, PickupClock * 80.f, X.Kind == FFind::Giver ? 45.f : 0.f));
 	}
 }

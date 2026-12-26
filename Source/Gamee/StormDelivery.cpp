@@ -12,6 +12,7 @@ void FDelivery::Lay()
 		Weather.Add(G.Weather);
 		for (const FBend& B : G.Road)
 		{
+			Long += B.Length;
 			// Short steps in the bends keep them round.
 			const int32 N = FMath::Max(1, FMath::RoundToInt(B.Length / (B.Turn != 0.f ? 55.f : 100.f)));
 			for (int32 i = 0; i < N; ++i)
@@ -39,16 +40,14 @@ const TArray<FDelivery>& FDelivery::All()
 			D.CargoColor = FLinearColor(.55f, .68f, .64f); D.CargoMetal = .15f;
 			D.Seed = 7;
 			D.Legs = {
-				{ EZone::Market, EWeather::Dry, { {180.f,0.f,0.f}, {120.f,55.f,1.f}, {140.f,0.f,1.f}, {110.f,-40.f,1.f} } },
-				{ EZone::Hall, EWeather::Dry, { {180.f,0.f,-2.f}, {170.f,45.f,-3.f} } },
-				{ EZone::Pipe, EWeather::Rain, { {120.f,0.f,5.f}, {180.f,-40.f,7.f}, {100.f,0.f,0.f} } },
-				{ EZone::Steps, EWeather::Snow, { {100.f,0.f,-5.f}, {110.f,-50.f,-6.f}, {90.f,0.f,0.f}, {130.f,60.f,-4.f} } },
-				{ EZone::Dam, EWeather::Dry, { {150.f,0.f,0.f}, {450.f,-20.f,0.f}, {300.f,0.f,0.f} } },
+				{ EZone::Market, EWeather::Dry, { {200.f,0.f,0.f}, {120.f,40.f,1.f}, {170.f,0.f,1.f} } },
+				{ EZone::Hall, EWeather::Dry, { {150.f,0.f,-1.f}, {120.f,30.f,-2.f} } },
+				{ EZone::Dam, EWeather::Dry, { {120.f,0.f,0.f}, {280.f,-16.f,0.f}, {220.f,0.f,0.f} } },
 			};
-			D.Pieces = { {0, 75.f, EPiece::Barricade, 1.f}, {0, 235.f, EPiece::PullOut, 1.f}, {0, 400.f, EPiece::Works, -1.f}, {1, 150.f, EPiece::Chicane, 1.f}, {3, 170.f, EPiece::Topple, -1.f}, {3, 330.f, EPiece::Wreck, 1.f}, {4, 480.f, EPiece::Chicane, 1.f}, {2, 200.f, EPiece::Low}, {4, 330.f, EPiece::Low} };
+			D.Pieces = { {0, 330.f, EPiece::Wreck, 1.f} };
 			D.Goals = { { EGoal::Perfect, 1.f }, { EGoal::Tricks, 1.f }, { EGoal::Cargo, 90.f } };
-			D.Jumps = { {4, 12500.f, 0.f, 1500.f} };
-			D.Front = 55.f; D.SecondWall = 50.f; D.Fragile = 1.f; D.TruckGap = 8500.f; D.ClutterGap = 1.f; D.Target = 117.f;
+			D.Jumps = { {2, 12500.f, 0.f, 1500.f} };
+			D.Front = 44.f; D.SecondWall = 60.f; D.Fragile = 0.75f; D.TruckGap = 14000.f; D.ClutterGap = 2.1f; D.Target = 70.f;
 			D.Lay(); A.Add(D);
 		}
 		{
@@ -59,18 +58,15 @@ const TArray<FDelivery>& FDelivery::All()
 			D.CargoColor = FLinearColor(.62f, .28f, .03f); D.CargoMetal = 0.f;
 			D.Seed = 21;
 			D.Legs = {
-				{ EZone::Quay, EWeather::Rain, { {260.f,0.f,0.f}, {120.f,-55.f,0.f}, {170.f,0.f,1.f} } },
-				{ EZone::Market, EWeather::Dry, { {120.f,50.f,2.f}, {150.f,0.f,2.f}, {130.f,45.f,1.f} } },
-				{ EZone::Pipe, EWeather::Rain, { {100.f,0.f,6.f}, {160.f,-60.f,5.f}, {110.f,0.f,0.f} } },
-				{ EZone::Hall, EWeather::Dry, { {120.f,0.f,-5.f}, {200.f,-50.f,-6.f} } },
-				{ EZone::Yard, EWeather::Dry, { {150.f,0.f,0.f}, {110.f,50.f,0.f}, {160.f,0.f,0.f} } },
-				{ EZone::Dam, EWeather::Snow, { {150.f,0.f,0.f}, {450.f,24.f,0.f}, {300.f,0.f,0.f} } },
+				{ EZone::Quay, EWeather::Rain, { {230.f,0.f,0.f}, {110.f,-45.f,0.f}, {130.f,0.f,1.f} } },
+				{ EZone::Market, EWeather::Dry, { {110.f,45.f,2.f}, {150.f,0.f,1.f} } },
+				{ EZone::Pipe, EWeather::Rain, { {110.f,0.f,5.f}, {150.f,-40.f,4.f} } },
+				{ EZone::Dam, EWeather::Dry, { {130.f,0.f,0.f}, {320.f,20.f,0.f}, {220.f,0.f,0.f} } },
 			};
-			D.Pieces = { {0, 85.f, EPiece::Swing, 1.f}, {0, 190.f, EPiece::Stacks, 1.f}, {0, 400.f, EPiece::Roll, 1.f}, {1, 190.f, EPiece::Wreck, -1.f}, {3, 130.f, EPiece::Pipes, 1.f}, {3, 225.f, EPiece::Pipes, -1.f}, {4, 300.f, EPiece::Train, 1.f}, {5, 430.f, EPiece::Works, 1.f}, {2, 180.f, EPiece::Low}, {5, 580.f, EPiece::Low} };
-			D.Goals = { { EGoal::Ducks, 2.f }, { EGoal::Near, 8.f }, { EGoal::Cargo, 95.f } };
-			D.Raids = { {0.45f, 1} };
-			D.Jumps = { {1, 30000.f, -60.f, 560.f}, {5, 12500.f, 0.f, 1500.f} };
-			D.Front = 50.f; D.SecondWall = 42.f; D.Fragile = 1.1f; D.TruckGap = 6500.f; D.ClutterGap = 1.f; D.Target = 140.f;
+			D.Pieces = { {0, 190.f, EPiece::Stacks, 1.f}, {1, 170.f, EPiece::Wreck, -1.f}, {2, 150.f, EPiece::Low, 1.f} };
+			D.Goals = { { EGoal::Ducks, 1.f }, { EGoal::Near, 5.f }, { EGoal::Cargo, 90.f } };
+			D.Jumps = { {3, 12500.f, 0.f, 1500.f} };
+			D.Front = 44.f; D.SecondWall = 54.f; D.Fragile = 0.85f; D.TruckGap = 12000.f; D.ClutterGap = 1.75f; D.Target = 83.f;
 			FMood& M = D.Mood;
 			M.SunPitch = -32.f; M.SunYaw = 60.f; M.SunColor = FLinearColor(1.f, .86f, .68f); M.Haze = FLinearColor(.44f, .36f, .27f); M.Tint = FLinearColor(1.f, .97f, .93f); M.StormHaze = FLinearColor(.58f, .33f, .15f);
 			D.Lay(); A.Add(D);
@@ -83,17 +79,17 @@ const TArray<FDelivery>& FDelivery::All()
 			D.CargoColor = FLinearColor(.80f, .82f, .84f); D.CargoMetal = 1.f;
 			D.Seed = 34;
 			D.Legs = {
-				{ EZone::Alley, EWeather::Snow, { {120.f,0.f,-2.f}, {90.f,45.f,-5.f}, {80.f,0.f,-3.f}, {100.f,-60.f,-5.f}, {80.f,0.f,0.f} } },
-				{ EZone::Steps, EWeather::Snow, { {110.f,40.f,-3.f}, {170.f,0.f,0.f}, {120.f,45.f,-1.f} } },
-				{ EZone::Yard, EWeather::Dry, { {200.f,0.f,0.f}, {120.f,-50.f,0.f}, {130.f,0.f,0.f} } },
-				{ EZone::Market, EWeather::Snow, { {120.f,-45.f,2.f}, {200.f,0.f,0.f}, {100.f,40.f,0.f} } },
-				{ EZone::Dam, EWeather::Rain, { {150.f,0.f,0.f}, {400.f,-26.f,0.f}, {300.f,0.f,0.f} } },
+				{ EZone::Alley, EWeather::Dry, { {120.f,0.f,-2.f}, {90.f,45.f,-4.f}, {80.f,0.f,-3.f}, {110.f,-60.f,-4.f} } },
+				{ EZone::Steps, EWeather::Snow, { {110.f,40.f,-3.f}, {160.f,0.f,0.f} } },
+				{ EZone::Yard, EWeather::Dry, { {190.f,0.f,0.f}, {110.f,-50.f,0.f}, {110.f,0.f,0.f} } },
+				{ EZone::Market, EWeather::Snow, { {110.f,-35.f,2.f}, {140.f,0.f,0.f} } },
+				{ EZone::Dam, EWeather::Dry, { {130.f,0.f,0.f}, {330.f,-22.f,0.f}, {230.f,0.f,0.f} } },
 			};
-			D.Pieces = { {0, 95.f, EPiece::Roll, -1.f}, {0, 330.f, EPiece::Barricade, 1.f}, {1, 190.f, EPiece::Topple, 1.f}, {2, 170.f, EPiece::Train, -1.f}, {2, 330.f, EPiece::Stacks, -1.f}, {3, 210.f, EPiece::PullOut, -1.f}, {4, 400.f, EPiece::Wreck, -1.f}, {1, 310.f, EPiece::Low}, {4, 530.f, EPiece::Low} };
-			D.Goals = { { EGoal::Tricks, 1.f }, { EGoal::Drift, 5.f }, { EGoal::Clean, 1.f } };
-			D.Raids = { {0.28f, 1}, {0.68f, 1} };
-			D.Jumps = { {1, 30000.f, 60.f, 520.f}, {4, 12500.f, 0.f, 1500.f} };
-			D.Front = 45.f; D.SecondWall = 36.f; D.Fragile = 1.35f; D.TruckGap = 7500.f; D.ClutterGap = .9f; D.Target = 123.f;
+			D.Pieces = { {0, 95.f, EPiece::Roll, -1.f}, {0, 300.f, EPiece::Pipes, 1.f}, {2, 170.f, EPiece::Train, -1.f}, {3, 160.f, EPiece::PullOut, -1.f}, {4, 420.f, EPiece::Low, 1.f} };
+			D.Goals = { { EGoal::Tricks, 1.f }, { EGoal::Drift, 4.f }, { EGoal::Clean, 1.f } };
+			D.Raids = { {0.5f, 1} };
+			D.Jumps = { {1, 10000.f, 60.f, 520.f}, {4, 12500.f, 0.f, 1500.f} };
+			D.Front = 46.f; D.SecondWall = 48.f; D.Fragile = 0.95f; D.TruckGap = 10500.f; D.ClutterGap = 1.5f; D.Target = 99.f;
 			FMood& M = D.Mood;
 			M.SunPitch = -48.f; M.SunYaw = 160.f; M.Sun = 6.f; M.Sky = 2.9f; M.SunColor = FLinearColor(1.f, .90f, .78f); M.Haze = FLinearColor(.50f, .41f, .30f); M.Tint = FLinearColor(1.f, .97f, .92f); M.StormHaze = FLinearColor(.66f, .42f, .20f);
 			D.Lay(); A.Add(D);
@@ -106,17 +102,17 @@ const TArray<FDelivery>& FDelivery::All()
 			D.CargoColor = FLinearColor(.45f, .47f, .52f); D.CargoMetal = 1.f;
 			D.Seed = 58;
 			D.Legs = {
-				{ EZone::Quarry, EWeather::Dry, { {150.f,0.f,-3.f}, {110.f,60.f,-6.f}, {90.f,0.f,-3.f}, {120.f,-75.f,-7.f}, {130.f,0.f,-3.f} } },
-				{ EZone::Pipe, EWeather::Rain, { {120.f,0.f,4.f}, {150.f,50.f,8.f}, {130.f,0.f,4.f} } },
-				{ EZone::Quay, EWeather::Rain, { {140.f,0.f,-6.f}, {110.f,-45.f,-4.f}, {210.f,0.f,0.f} } },
-				{ EZone::Alley, EWeather::Dry, { {100.f,50.f,2.f}, {90.f,0.f,3.f}, {110.f,-40.f,2.f} } },
-				{ EZone::Dam, EWeather::Snow, { {150.f,0.f,0.f}, {450.f,18.f,0.f}, {300.f,0.f,0.f} } },
+				{ EZone::Quarry, EWeather::Dry, { {150.f,0.f,-3.f}, {110.f,60.f,-6.f}, {90.f,0.f,-3.f}, {120.f,-75.f,-5.f} } },
+				{ EZone::Pipe, EWeather::Rain, { {120.f,0.f,4.f}, {150.f,50.f,7.f}, {110.f,0.f,3.f} } },
+				{ EZone::Quay, EWeather::Rain, { {140.f,0.f,-6.f}, {110.f,-45.f,-4.f}, {190.f,0.f,0.f} } },
+				{ EZone::Alley, EWeather::Dry, { {100.f,50.f,2.f}, {90.f,0.f,3.f}, {100.f,-40.f,2.f} } },
+				{ EZone::Dam, EWeather::Snow, { {140.f,0.f,0.f}, {380.f,18.f,0.f}, {250.f,0.f,0.f} } },
 			};
-			D.Pieces = { {0, 75.f, EPiece::Cross, 1.f}, {0, 210.f, EPiece::Roll, -1.f}, {0, 470.f, EPiece::Cross, -1.f}, {2, 120.f, EPiece::Swing, -1.f}, {2, 330.f, EPiece::Chicane, -1.f}, {3, 180.f, EPiece::Pipes, 1.f}, {4, 430.f, EPiece::Roll, 1.f}, {1, 200.f, EPiece::Low}, {4, 570.f, EPiece::Low} };
+			D.Pieces = { {0, 75.f, EPiece::Cross, 1.f}, {0, 210.f, EPiece::Roll, -1.f}, {1, 200.f, EPiece::Low, 1.f}, {2, 120.f, EPiece::Swing, -1.f}, {2, 320.f, EPiece::Works, -1.f}, {3, 180.f, EPiece::Pipes, 1.f}, {4, 430.f, EPiece::Roll, 1.f} };
 			D.Goals = { { EGoal::Dodges, 1.f }, { EGoal::Perfect, 1.f }, { EGoal::Score, 6000.f } };
-			D.Raids = { {0.35f, 2} };
+			D.Raids = { {0.35f, 1} };
 			D.Jumps = { {0, 34000.f, 0.f, 560.f}, {4, 12500.f, 0.f, 1500.f} };
-			D.Front = 38.f; D.SecondWall = 34.f; D.Fragile = 1.6f; D.TruckGap = 6200.f; D.ClutterGap = .85f; D.Target = 128.f;
+			D.Front = 44.f; D.SecondWall = 44.f; D.Fragile = 1.1f; D.TruckGap = 9400.f; D.ClutterGap = 1.35f; D.Target = 114.f;
 			FMood& M = D.Mood;
 			M.SunPitch = -7.f; M.SunYaw = 118.f; M.Sun = 8.f; M.Sky = 2.1f; M.SunColor = FLinearColor(1.f, .44f, .22f); M.Haze = FLinearColor(.50f, .18f, .09f); M.Tint = FLinearColor(1.f, .91f, .85f); M.StormHaze = FLinearColor(.55f, .15f, .05f); M.LitWindows = .28f;
 			D.Lay(); A.Add(D);
@@ -124,24 +120,23 @@ const TArray<FDelivery>& FDelivery::All()
 		{
 			FDelivery D;
 			D.Name = TEXT("THE GREAT LENS");
-			D.Brief = TEXT("One lens, ground over eleven years. There is no second one.|Night, two conduits, and the storm is already here.");
+			D.Brief = TEXT("One lens, ground over eleven years. There is no second one.|Night, bad roads, and the storm is already here.");
 			D.Cargo = TEXT("LENS"); D.Broken = TEXT("THE GREAT LENS IS SHATTERED");
 			D.CargoColor = FLinearColor(.38f, .80f, .70f); D.CargoMetal = .1f;
 			D.Seed = 89;
 			D.Legs = {
-				{ EZone::Pipe, EWeather::Snow, { {170.f,0.f,3.f}, {130.f,45.f,5.f}, {120.f,0.f,0.f} } },
-				{ EZone::Alley, EWeather::Snow, { {100.f,0.f,-4.f}, {90.f,-60.f,-3.f}, {130.f,0.f,0.f} } },
-				{ EZone::Yard, EWeather::Rain, { {230.f,0.f,0.f}, {120.f,55.f,0.f}, {150.f,0.f,0.f} } },
-				{ EZone::Quarry, EWeather::Rain, { {120.f,-55.f,5.f}, {120.f,0.f,5.f}, {120.f,-45.f,3.f} } },
-				{ EZone::Hall, EWeather::Dry, { {150.f,30.f,-2.f}, {150.f,-30.f,-3.f} } },
-				{ EZone::Pipe, EWeather::Rain, { {120.f,0.f,-2.f}, {140.f,45.f,-3.f}, {90.f,0.f,0.f} } },
-				{ EZone::Dam, EWeather::Snow, { {150.f,0.f,0.f}, {450.f,-18.f,0.f}, {300.f,0.f,0.f} } },
+				{ EZone::Pipe, EWeather::Snow, { {160.f,0.f,3.f}, {130.f,45.f,5.f}, {110.f,0.f,0.f} } },
+				{ EZone::Alley, EWeather::Snow, { {100.f,0.f,-4.f}, {90.f,-60.f,-3.f}, {120.f,0.f,0.f} } },
+				{ EZone::Yard, EWeather::Rain, { {220.f,0.f,0.f}, {120.f,55.f,0.f}, {130.f,0.f,0.f} } },
+				{ EZone::Quarry, EWeather::Rain, { {120.f,-55.f,5.f}, {120.f,0.f,5.f}, {110.f,-45.f,3.f} } },
+				{ EZone::Hall, EWeather::Dry, { {150.f,30.f,-2.f}, {140.f,-30.f,-3.f} } },
+				{ EZone::Dam, EWeather::Snow, { {150.f,0.f,0.f}, {400.f,-18.f,0.f}, {280.f,0.f,0.f} } },
 			};
-			D.Pieces = { {1, 150.f, EPiece::Pipes, -1.f}, {1, 250.f, EPiece::Pipes, 1.f}, {2, 130.f, EPiece::Train, 1.f}, {2, 330.f, EPiece::Works, 1.f}, {3, 180.f, EPiece::Cross, -1.f}, {3, 280.f, EPiece::Barricade, 1.f}, {4, 110.f, EPiece::Chicane, -1.f}, {6, 430.f, EPiece::Wreck, -1.f}, {0, 280.f, EPiece::Low}, {5, 180.f, EPiece::Low} };
+			D.Pieces = { {0, 260.f, EPiece::Low, 1.f}, {1, 150.f, EPiece::Pipes, -1.f}, {1, 250.f, EPiece::Pipes, 1.f}, {2, 130.f, EPiece::Train, 1.f}, {2, 340.f, EPiece::Works, 1.f}, {3, 180.f, EPiece::Cross, -1.f}, {4, 140.f, EPiece::Stacks, -1.f}, {5, 400.f, EPiece::Wreck, -1.f}, {5, 560.f, EPiece::Low, 1.f} };
 			D.Goals = { { EGoal::Cargo, 90.f }, { EGoal::Ducks, 2.f }, { EGoal::Dodges, 2.f } };
-			D.Raids = { {0.25f, 1}, {0.60f, 2} };
-			D.Jumps = { {6, 12500.f, 0.f, 1500.f} };
-			D.Front = 25.f; D.SecondWall = 32.f; D.Fragile = 1.9f; D.TruckGap = 5800.f; D.ClutterGap = .8f; D.Target = 146.f;
+			D.Raids = { {0.25f, 1}, {0.62f, 1} };
+			D.Jumps = { {5, 12500.f, 0.f, 1500.f} };
+			D.Front = 36.f; D.SecondWall = 40.f; D.Fragile = 1.25f; D.TruckGap = 8500.f; D.ClutterGap = 1.2f; D.Target = 126.f;
 			FMood& M = D.Mood;
 			M.SunPitch = -5.f; M.SunYaw = 140.f; M.Sun = 1.8f; M.Sky = 1.7f; M.StormSun = .8f; M.StormSky = .9f; M.SunColor = FLinearColor(.60f, .68f, 1.f); M.Haze = FLinearColor(.075f, .09f, .14f); M.Tint = FLinearColor(.95f, .97f, 1.f); M.StormHaze = FLinearColor(.20f, .105f, .065f); M.LitWindows = .45f;
 			D.Lay(); A.Add(D);
@@ -159,13 +154,14 @@ const TArray<FDelivery>& FDelivery::All()
 				{ EZone::Market, EWeather::Dry, { {180.f,0.f,0.f}, {120.f,55.f,1.f}, {200.f,0.f,0.f} } },
 				{ EZone::Alley, EWeather::Dry, { {90.f,-50.f,2.f}, {110.f,0.f,2.f}, {90.f,45.f,0.f} } },
 				{ EZone::Quay, EWeather::Snow, { {200.f,0.f,-2.f}, {120.f,-50.f,0.f}, {160.f,0.f,0.f} } },
-				{ EZone::Dam, EWeather::Dry, { {150.f,0.f,0.f}, {450.f,22.f,0.f}, {300.f,0.f,0.f} } },
+				{ EZone::Yard, EWeather::Rain, { {150.f,0.f,0.f}, {110.f,45.f,0.f}, {120.f,0.f,0.f} } },
+				{ EZone::Dam, EWeather::Dry, { {150.f,0.f,0.f}, {420.f,22.f,0.f}, {280.f,0.f,0.f} } },
 			};
-			D.Pieces = { {0, 80.f, EPiece::Wreck, -1.f}, {0, 230.f, EPiece::Topple, -1.f}, {1, 60.f, EPiece::Works, -1.f}, {1, 290.f, EPiece::PullOut, 1.f}, {3, 120.f, EPiece::Swing, 1.f}, {3, 300.f, EPiece::Stacks, 1.f}, {4, 470.f, EPiece::Pipes, -1.f}, {0, 380.f, EPiece::Low}, {2, 150.f, EPiece::Low} };
+			D.Pieces = { {0, 80.f, EPiece::Wreck, -1.f}, {0, 230.f, EPiece::Topple, -1.f}, {0, 380.f, EPiece::Low, 1.f}, {1, 60.f, EPiece::Works, -1.f}, {1, 290.f, EPiece::PullOut, 1.f}, {2, 150.f, EPiece::Low, 1.f}, {3, 120.f, EPiece::Swing, 1.f}, {3, 300.f, EPiece::Stacks, 1.f}, {4, 200.f, EPiece::Train, 1.f}, {5, 440.f, EPiece::Pipes, -1.f} };
 			D.Goals = { { EGoal::Tricks, 2.f }, { EGoal::Near, 12.f }, { EGoal::Clean, 1.f } };
-			D.Raids = { {0.50f, 1} };
-			D.Jumps = { {1, 40000.f, 0.f, 560.f}, {4, 12500.f, 0.f, 1500.f} };
-			D.Front = 60.f; D.SecondWall = 50.f; D.Fragile = 1.0f; D.TruckGap = 8000.f; D.ClutterGap = 1.1f; D.Target = 132.f;
+			D.Raids = { {0.5f, 2} };
+			D.Jumps = { {1, 40000.f, 0.f, 560.f}, {5, 12500.f, 0.f, 1500.f} };
+			D.Front = 58.f; D.SecondWall = 44.f; D.Fragile = 1.2f; D.TruckGap = 7900.f; D.ClutterGap = 1.1f; D.Target = 150.f;
 			D.Drops = 8; D.DropsSpare = 2;
 			FMood& M = D.Mood;
 			M.SunPitch = -38.f; M.SunYaw = 75.f; M.SunColor = FLinearColor(1.f, .88f, .72f); M.Haze = FLinearColor(.42f, .37f, .29f); M.Tint = FLinearColor(1.f, .98f, .95f); M.StormHaze = FLinearColor(.56f, .34f, .17f);
@@ -183,13 +179,14 @@ const TArray<FDelivery>& FDelivery::All()
 				{ EZone::Yard, EWeather::Dry, { {330.f,0.f,0.f}, {130.f,55.f,0.f}, {160.f,0.f,0.f} } },
 				{ EZone::Quarry, EWeather::Dry, { {130.f,-60.f,5.f}, {130.f,0.f,4.f}, {140.f,65.f,-4.f} } },
 				{ EZone::Hall, EWeather::Rain, { {160.f,0.f,-3.f}, {200.f,-50.f,-2.f} } },
-				{ EZone::Market, EWeather::Dry, { {150.f,0.f,0.f}, {110.f,-45.f,0.f}, {140.f,0.f,0.f} } },
-				{ EZone::Dam, EWeather::Rain, { {150.f,0.f,0.f}, {500.f,20.f,0.f}, {300.f,0.f,0.f} } },
+				{ EZone::Market, EWeather::Dry, { {180.f,0.f,0.f}, {110.f,-45.f,0.f}, {170.f,0.f,0.f} } },
+				{ EZone::Steps, EWeather::Rain, { {140.f,0.f,0.f}, {110.f,50.f,-3.f}, {170.f,0.f,0.f} } },
+				{ EZone::Dam, EWeather::Rain, { {150.f,0.f,0.f}, {480.f,20.f,0.f}, {300.f,0.f,0.f} } },
 			};
-			D.Pieces = { {0, 95.f, EPiece::Stacks, 1.f}, {0, 260.f, EPiece::PullOut, -1.f}, {0, 510.f, EPiece::Works, 1.f}, {1, 170.f, EPiece::Cross, 1.f}, {1, 330.f, EPiece::Roll, 1.f}, {2, 180.f, EPiece::Chicane, 1.f}, {3, 200.f, EPiece::Wreck, 1.f}, {4, 430.f, EPiece::Barricade, 1.f}, {0, 390.f, EPiece::Low}, {3, 320.f, EPiece::Low} };
+			D.Pieces = { {0, 95.f, EPiece::Stacks, 1.f}, {0, 260.f, EPiece::PullOut, -1.f}, {0, 390.f, EPiece::Low, 1.f}, {0, 510.f, EPiece::Works, 1.f}, {1, 170.f, EPiece::Cross, 1.f}, {1, 330.f, EPiece::Roll, 1.f}, {2, 170.f, EPiece::Chicane, 1.f}, {3, 200.f, EPiece::Wreck, 1.f}, {3, 340.f, EPiece::Low, 1.f}, {4, 190.f, EPiece::Topple, 1.f}, {5, 430.f, EPiece::Barricade, 1.f} };
 			D.Goals = { { EGoal::Perfect, 1.f }, { EGoal::Combo, 5.f }, { EGoal::Tricks, 1.f } };
-			D.Jumps = { {4, 12500.f, 0.f, 1500.f} };
-			D.Front = 70.f; D.SecondWall = 50.f; D.Fragile = 0.9f; D.TruckGap = 7800.f; D.ClutterGap = 1.0f; D.Target = 131.f;
+			D.Jumps = { {5, 12500.f, 0.f, 1500.f} };
+			D.Front = 70.f; D.SecondWall = 44.f; D.Fragile = 1.2f; D.TruckGap = 7300.f; D.ClutterGap = 1.f; D.Target = 148.f;
 			D.Rival = 2060.f;
 			FMood& M = D.Mood;
 			M.SunPitch = -11.f; M.SunYaw = 135.f; M.Sun = 8.5f; M.SunColor = FLinearColor(1.f, .58f, .32f); M.Haze = FLinearColor(.50f, .23f, .12f); M.Tint = FLinearColor(1.f, .93f, .87f); M.LitWindows = .22f;
@@ -209,12 +206,14 @@ const TArray<FDelivery>& FDelivery::All()
 				{ EZone::Quay, EWeather::Rain, { {230.f,0.f,0.f}, {110.f,50.f,0.f}, {120.f,0.f,0.f} } },
 				{ EZone::Pipe, EWeather::Rain, { {120.f,-45.f,6.f}, {130.f,0.f,5.f}, {110.f,-30.f,0.f} } },
 				{ EZone::Market, EWeather::Snow, { {150.f,0.f,-5.f}, {120.f,50.f,-4.f}, {130.f,0.f,0.f} } },
+				{ EZone::Quarry, EWeather::Dry, { {140.f,0.f,2.f}, {110.f,-55.f,4.f}, {150.f,0.f,0.f} } },
+				{ EZone::Yard, EWeather::Dry, { {170.f,0.f,0.f}, {110.f,50.f,0.f}, {110.f,0.f,0.f} } },
 				{ EZone::Dam, EWeather::Dry, { {150.f,0.f,0.f}, {450.f,-24.f,0.f}, {300.f,0.f,0.f} } },
 			};
-			D.Pieces = { {0, 90.f, EPiece::Topple, 1.f}, {0, 330.f, EPiece::Pipes, -1.f}, {1, 180.f, EPiece::Barricade, 1.f}, {2, 70.f, EPiece::Swing, 1.f}, {2, 170.f, EPiece::Roll, -1.f}, {4, 140.f, EPiece::PullOut, -1.f}, {4, 320.f, EPiece::Works, 1.f}, {5, 440.f, EPiece::Pipes, 1.f}, {3, 180.f, EPiece::Low}, {5, 570.f, EPiece::Low} };
+			D.Pieces = { {0, 90.f, EPiece::Topple, 1.f}, {0, 330.f, EPiece::Pipes, -1.f}, {1, 180.f, EPiece::Barricade, 1.f}, {2, 70.f, EPiece::Swing, 1.f}, {2, 170.f, EPiece::Roll, -1.f}, {3, 180.f, EPiece::Low, 1.f}, {4, 140.f, EPiece::PullOut, -1.f}, {4, 320.f, EPiece::Works, 1.f}, {5, 120.f, EPiece::Cross, 1.f}, {5, 300.f, EPiece::Stacks, -1.f}, {6, 170.f, EPiece::Train, -1.f}, {7, 440.f, EPiece::Pipes, 1.f}, {7, 570.f, EPiece::Low, 1.f} };
 			D.Goals = { { EGoal::Clean, 1.f }, { EGoal::Score, 8000.f }, { EGoal::Ducks, 2.f } };
-			D.Jumps = { {2, 34000.f, 0.f, 560.f}, {5, 12500.f, 0.f, 1500.f} };
-			D.Front = 999.f; D.SecondWall = 999.f; D.Fragile = 1.0f; D.TruckGap = 8800.f; D.ClutterGap = 1.1f; D.Target = 129.f;
+			D.Jumps = { {2, 34000.f, 0.f, 560.f}, {7, 12500.f, 0.f, 1500.f} };
+			D.Front = 999.f; D.SecondWall = 999.f; D.Fragile = 1.3f; D.TruckGap = 6900.f; D.ClutterGap = 0.93f; D.Target = 167.f;
 			D.Wall = 2130.f; D.WallBack = 10000.f;
 			FMood& M = D.Mood;
 			M.SunPitch = -14.f; M.SunYaw = 20.f; M.Sun = 6.5f; M.SunColor = FLinearColor(1.f, .74f, .50f); M.Haze = FLinearColor(.44f, .30f, .20f); M.Tint = FLinearColor(1.f, .95f, .90f); M.StormHaze = FLinearColor(.50f, .19f, .06f); M.LitWindows = .25f;
@@ -232,15 +231,17 @@ const TArray<FDelivery>& FDelivery::All()
 				{ EZone::Hall, EWeather::Dry, { {200.f,0.f,-2.f}, {150.f,50.f,-3.f}, {90.f,0.f,0.f} } },
 				{ EZone::Yard, EWeather::Rain, { {180.f,0.f,0.f}, {130.f,-60.f,0.f}, {180.f,0.f,0.f} } },
 				{ EZone::Steps, EWeather::Snow, { {110.f,-45.f,-4.f}, {130.f,0.f,-3.f}, {120.f,50.f,-3.f} } },
+				{ EZone::Quay, EWeather::Rain, { {200.f,0.f,0.f}, {120.f,45.f,0.f}, {150.f,0.f,0.f} } },
+				{ EZone::Alley, EWeather::Snow, { {100.f,-50.f,2.f}, {110.f,0.f,1.f}, {100.f,45.f,0.f} } },
 				{ EZone::Quarry, EWeather::Dry, { {160.f,0.f,3.f}, {110.f,55.f,5.f}, {140.f,0.f,2.f} } },
 				{ EZone::Market, EWeather::Rain, { {130.f,-40.f,-3.f}, {170.f,0.f,0.f} } },
 				{ EZone::Dam, EWeather::Dry, { {150.f,0.f,0.f}, {450.f,16.f,0.f}, {300.f,0.f,0.f} } },
 			};
-			D.Pieces = { {0, 75.f, EPiece::Pipes, 1.f}, {0, 190.f, EPiece::Pipes, -1.f}, {0, 300.f, EPiece::Works, 1.f}, {1, 90.f, EPiece::Swing, -1.f}, {1, 340.f, EPiece::Barricade, 1.f}, {2, 180.f, EPiece::Topple, 1.f}, {3, 110.f, EPiece::Cross, 1.f}, {3, 300.f, EPiece::Roll, -1.f}, {4, 180.f, EPiece::Wreck, -1.f}, {5, 430.f, EPiece::Works, -1.f}, {2, 290.f, EPiece::Low}, {5, 580.f, EPiece::Low} };
+			D.Pieces = { {0, 75.f, EPiece::Pipes, 1.f}, {0, 190.f, EPiece::Pipes, -1.f}, {0, 300.f, EPiece::Works, 1.f}, {1, 90.f, EPiece::Swing, -1.f}, {1, 340.f, EPiece::Barricade, 1.f}, {2, 180.f, EPiece::Topple, 1.f}, {3, 110.f, EPiece::Stacks, -1.f}, {3, 260.f, EPiece::Low, 1.f}, {3, 380.f, EPiece::Roll, 1.f}, {4, 170.f, EPiece::Pipes, 1.f}, {5, 110.f, EPiece::Cross, 1.f}, {5, 300.f, EPiece::Roll, -1.f}, {6, 180.f, EPiece::Wreck, -1.f}, {7, 430.f, EPiece::Works, -1.f}, {7, 570.f, EPiece::Low, 1.f} };
 			D.Goals = { { EGoal::Near, 12.f }, { EGoal::Cargo, 95.f }, { EGoal::Dodges, 2.f } };
-			D.Raids = { {0.50f, 1} };
-			D.Jumps = { {5, 12500.f, 0.f, 1500.f} };
-			D.Front = 48.f; D.SecondWall = 44.f; D.Fragile = 1.2f; D.TruckGap = 7600.f; D.ClutterGap = 1.0f; D.Target = 135.f;
+			D.Raids = { {0.3f, 1}, {0.55f, 2} };
+			D.Jumps = { {7, 12500.f, 0.f, 1500.f} };
+			D.Front = 62.f; D.SecondWall = 44.f; D.Fragile = 1.4f; D.TruckGap = 6400.f; D.ClutterGap = 0.87f; D.Target = 167.f;
 			D.KeepKmh = 55.f;
 			FMood& M = D.Mood;
 			M.SunPitch = -6.f; M.SunYaw = 105.f; M.Sun = 5.f; M.Sky = 1.9f; M.SunColor = FLinearColor(1.f, .50f, .34f); M.Haze = FLinearColor(.30f, .15f, .13f); M.Tint = FLinearColor(1.f, .93f, .90f); M.StormHaze = FLinearColor(.40f, .14f, .06f); M.LitWindows = .38f;
@@ -260,13 +261,15 @@ const TArray<FDelivery>& FDelivery::All()
 				{ EZone::Quarry, EWeather::Snow, { {120.f,0.f,-5.f}, {110.f,-60.f,-5.f}, {170.f,0.f,0.f} } },
 				{ EZone::Alley, EWeather::Snow, { {90.f,55.f,-2.f}, {120.f,0.f,-1.f}, {100.f,-45.f,0.f} } },
 				{ EZone::Yard, EWeather::Dry, { {240.f,0.f,0.f}, {120.f,-50.f,0.f}, {150.f,0.f,0.f} } },
-				{ EZone::Market, EWeather::Snow, { {180.f,0.f,0.f}, {110.f,45.f,0.f}, {120.f,0.f,0.f} } },
+				{ EZone::Steps, EWeather::Snow, { {150.f,0.f,-3.f}, {120.f,55.f,-4.f}, {150.f,0.f,0.f} } },
+				{ EZone::Hall, EWeather::Dry, { {160.f,0.f,0.f}, {190.f,45.f,0.f} } },
+				{ EZone::Market, EWeather::Snow, { {190.f,0.f,0.f}, {110.f,45.f,0.f}, {130.f,0.f,0.f} } },
 				{ EZone::Dam, EWeather::Rain, { {150.f,0.f,0.f}, {500.f,-22.f,0.f}, {300.f,0.f,0.f} } },
 			};
-			D.Pieces = { {0, 70.f, EPiece::Roll, 1.f}, {0, 260.f, EPiece::Swing, 1.f}, {2, 90.f, EPiece::Cross, -1.f}, {2, 245.f, EPiece::Chicane, 1.f}, {3, 190.f, EPiece::Pipes, -1.f}, {4, 150.f, EPiece::Works, -1.f}, {4, 360.f, EPiece::Train, -1.f}, {5, 120.f, EPiece::PullOut, 1.f}, {6, 460.f, EPiece::Wreck, 1.f}, {1, 180.f, EPiece::Low}, {6, 610.f, EPiece::Low} };
+			D.Pieces = { {0, 70.f, EPiece::Roll, 1.f}, {0, 260.f, EPiece::Swing, 1.f}, {1, 180.f, EPiece::Low, 1.f}, {2, 90.f, EPiece::Cross, -1.f}, {2, 245.f, EPiece::Chicane, 1.f}, {3, 190.f, EPiece::Pipes, -1.f}, {4, 150.f, EPiece::Works, -1.f}, {4, 360.f, EPiece::Train, -1.f}, {5, 110.f, EPiece::Topple, -1.f}, {5, 260.f, EPiece::Wreck, 1.f}, {6, 100.f, EPiece::Pipes, 1.f}, {6, 210.f, EPiece::Pipes, -1.f}, {7, 120.f, EPiece::PullOut, 1.f}, {7, 340.f, EPiece::Low, 1.f}, {8, 440.f, EPiece::Stacks, 1.f}, {8, 600.f, EPiece::Wreck, 1.f} };
 			D.Goals = { { EGoal::Tricks, 2.f }, { EGoal::Dodges, 1.f }, { EGoal::Score, 12000.f } };
-			D.Jumps = { {5, 28000.f, 0.f, 560.f}, {6, 12500.f, 0.f, 1500.f} };
-			D.Front = 999.f; D.SecondWall = 999.f; D.Fragile = 1.4f; D.TruckGap = 6800.f; D.ClutterGap = 0.95f; D.Target = 160.f;
+			D.Jumps = { {7, 24000.f, 0.f, 560.f}, {8, 12500.f, 0.f, 1500.f} };
+			D.Front = 999.f; D.SecondWall = 999.f; D.Fragile = 1.6f; D.TruckGap = 5900.f; D.ClutterGap = 0.8f; D.Target = 215.f;
 			D.Drops = 8; D.DropsSpare = 2; D.Wall = 2000.f; D.WallBack = 13000.f;
 			FMood& M = D.Mood;
 			M.SunPitch = -5.f; M.SunYaw = 150.f; M.Sun = 1.8f; M.Sky = 1.8f; M.StormSun = .8f; M.StormSky = .9f; M.SunColor = FLinearColor(.58f, .68f, 1.f); M.Haze = FLinearColor(.07f, .09f, .145f); M.Tint = FLinearColor(.95f, .97f, 1.f); M.StormHaze = FLinearColor(.20f, .10f, .06f); M.LitWindows = .10f;
@@ -284,14 +287,14 @@ FString FGoal::Say() const
 	{
 	case EGoal::Perfect: return TEXT("Make a perfect start");
 	case EGoal::Tricks: return N == 1 ? FString(TEXT("Land an air trick")) : FString::Printf(TEXT("Land %d air tricks"), N);
-	case EGoal::Ducks: return FString::Printf(TEXT("Duck %d low beams"), N);
+	case EGoal::Ducks: return N == 1 ? FString(TEXT("Duck a low beam")) : FString::Printf(TEXT("Duck %d low beams"), N);
 	case EGoal::Dodges: return N == 1 ? FString(TEXT("Dodge a lightning strike")) : FString::Printf(TEXT("Dodge %d lightning strikes"), N);
 	case EGoal::Near: return FString::Printf(TEXT("Make %d near misses"), N);
 	case EGoal::Drift: return FString::Printf(TEXT("Drift for %d seconds in all"), N);
 	case EGoal::Combo: return FString::Printf(TEXT("Reach a x%d combo"), N);
 	case EGoal::Score: return FString::Printf(TEXT("Score %d from stunts"), N);
 	case EGoal::Cargo: return FString::Printf(TEXT("Arrive with %d cargo"), N);
-	default: return TEXT("Never reset or wreck the bike");
+	default: return TEXT("Never reset or have a wreck");
 	}
 }
 
@@ -318,6 +321,12 @@ UStormSave* UStormSave::LoadFrom(const FString& Slot)
 		// Every road is new, so the old times and scores no longer mean anything. Stars and money stay.
 		for (FBestRide& B : S->Best) { B.Time = 0.f; B.Score = 0; }
 		S->Version = 2;
+	}
+	if (S->Version < 3)
+	{
+		// The roads were laid again, from short and easy to long and hard. Stars, bonuses and money stay.
+		for (FBestRide& B : S->Best) { B.Time = 0.f; B.Score = 0; }
+		S->Version = 3;
 	}
 	for (int32 k = 0; k < FGarage::Looks; ++k)
 	{

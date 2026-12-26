@@ -711,9 +711,9 @@ void AStormWorld::Crash(FVector At, FVector Along, float Hard)
 	if (Hard > .3f) for (int32 i = 0; i < 4; ++i) Emit(Puff, At, FMath::VRand() * 90.f + FVector(0, 0, 80.f), 1.1f, 80.f, FLinearColor(.30f, .25f, .20f));
 }
 
-void AStormWorld::Smoke(FVector At, FVector Vel, float Dark)
+void AStormWorld::Smoke(FVector At, FVector Vel, float Soot)
 {
-	Emit(Puff, At, Vel + WindDir() * 80.f + FVector(0, 0, 130.f), 1.5f, 60.f, FMath::Lerp(FLinearColor(.20f, .195f, .19f), FLinearColor(.035f, .032f, .03f), Dark));
+	Emit(Puff, At, Vel + WindDir() * 80.f + FVector(0, 0, 130.f), 1.5f, 60.f, FMath::Lerp(FLinearColor(.20f, .195f, .19f), FLinearColor(.035f, .032f, .03f), Soot));
 }
 
 void AStormWorld::UpdateBits(float Dt, float BikeS)

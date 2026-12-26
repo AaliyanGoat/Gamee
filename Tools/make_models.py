@@ -133,7 +133,8 @@ def wheel():
         tube([(6 * math.cos(b), 4.6 * s, 6 * math.sin(b)), (21.6 * math.cos(a), 0, 21.6 * math.sin(a))], .42, "Chrome", 5)
 wheel(); finish("SM_Wheel")
 
-def body():
+def body(solo=False):
+    """solo leaves off the sidecar, the low pipes and the bags, for the scrambler in make_bikes.py."""
     # engine: flat twin with finned barrels
     box((8, Y, -2), (44, 22, 26), "Steel", 4, seg=3); box((-22, Y, 0), (22, 20, 24), "Steel", 4)
     lathe((26, Y, 0), (1, 0, 0), [(0, 13), (4, 13), (7, 9), (8, 3)], "Chrome", 24)
@@ -142,12 +143,13 @@ def body():
         for k in range(8): lathe((10, Y + s * (11 + k * reach / 8), 0), (0, s, 0), [(0, 10.5), (1.1, 10.5)], "Steel", 18)
         lathe((10, Y + s * 11, 0), (0, s, 0), [(0, 7.5), (reach, 7.5)], "Dark", 16)
         lathe((10, Y + s * (11 + reach), 0), (0, s, 0), [(0, 10.5), (3, 10.5), (5, 7), (5.5, 2)], "Chrome", 18)
-        tube([(16, Y + s * (18 + reach / 3), -7), (8, Y + s * 20, -15), (-20, Y + s * 18, -15), (-52, Y + s * 17, -12), (-92, Y + s * 18, -7)], 3, "Chrome", 12)
-        tube([(-50, Y + s * 17, -12), (-94, Y + s * 18, -6.5)], (4.2, 5.2), "Chrome", 14)
+        if not solo: tube([(16, Y + s * (18 + reach / 3), -7), (8, Y + s * 20, -15), (-20, Y + s * 18, -15), (-52, Y + s * 17, -12), (-92, Y + s * 18, -7)], 3, "Chrome", 12)
+        if not solo: tube([(-50, Y + s * 17, -12), (-94, Y + s * 18, -6.5)], (4.2, 5.2), "Chrome", 14)
         # frame
         tube([(50, Y + s * 3, 40), (36, Y + s * 9, -8), (20, Y + s * 11, -17), (-30, Y + s * 11, -17), (-66, Y + s * 11, -8)], 1.9, "Dark", 8)
         tube([(48, Y + s * 3, 44), (0, Y + s * 6, 33), (-34, Y + s * 9, 28), (-66, Y + s * 11, -6)], 1.9, "Dark", 8)
         tube([(-40, Y + s * 11, 24), (-64, Y + s * 12, -4)], 3, "Chrome", 10)
+        if solo: continue
         # panniers
         box((-70, Y + s * 19, 14), (42, 14, 30), "Leather", 4, seg=3); box((-70, Y + s * 26.5, 20), (43, 2, 19), "Leather", 1)
         for x in (-80, -60): box((x, Y + s * 27.8, 14), (3, 1.4, 24), "Dark", .4); box((x, Y + s * 28.8, 9), (4.4, 1, 4), "Chrome", .3)
@@ -165,10 +167,11 @@ def body():
     loft(rings, "Leather", angle=80)
     arc((-68, Y, -6), 37, 15, 190, 18, "Paint")
     box((-70, Y, 36), (44, 34, 2), "Dark", .5)
-    lathe((-68, Y - 27, 46), (0, 1, 0), [(0, 4), (.5, 9), (3, 10), (51, 10), (53.5, 9), (54, 4)], "Canvas", 20)
-    for y in (-16, 0, 16): lathe((-68, Y + y, 46), (0, 1, 0), [(-1.5, 10.6), (1.5, 10.6)], "Leather", 20)
+    if not solo: lathe((-68, Y - 27, 46), (0, 1, 0), [(0, 4), (.5, 9), (3, 10), (51, 10), (53.5, 9), (54, 4)], "Canvas", 20)
+    for y in () if solo else (-16, 0, 16): lathe((-68, Y + y, 46), (0, 1, 0), [(-1.5, 10.6), (1.5, 10.6)], "Leather", 20)
     lathe((-101, Y, 22), (-1, 0, 0), [(0, 5), (1, 6.5), (4, 6.5), (4.5, 5.5)], "Chrome", 18); ball((-105.5, Y, 22), (9, 12, 12), "Tail", 16)
     box((-104, Y, 11), (1.4, 19, 11), "Dark", .6)
+    if solo: return
     # sidecar frame and tub
     C = 34
     for x in (-32, 34): tube([(x, Y + 8, -12), (x, C - 24, -12), (x, C + 26, -13)], 2.3, "Dark", 8)
@@ -202,7 +205,7 @@ def body():
     for x in (-38, 22): tube([(x, C + 20, -10), (x * .9, 66, 20)], 1.2, "Dark", 6)
 body(); finish("SM_BikeBody")
 
-def fork():  # pivot is the steering head at (72, Y, 0)
+def fork(high=False):  # pivot is the steering head at (72, Y, 0)
     for s in (-1, 1):
         tube([(8, 9.5 * s, -12), (-8, 9.5 * s, 34)], 3, "Steel", 14); tube([(-7, 9.5 * s, 30), (-18, 9.5 * s, 60)], 2.1, "Chrome", 12)
         tube([(8, 9.5 * s, -10), (26, 9 * s, 14)], .8, "Dark", 6)
@@ -213,7 +216,8 @@ def fork():  # pivot is the steering head at (72, Y, 0)
     box((-9, 0, 35), (9, 26, 4), "Dark", 1.2, (0, 20, 0)); box((-17, 0, 58), (9, 26, 4), "Dark", 1.2, (0, 20, 0))
     lathe((-9, 0, 49), (1, 0, 0), [(-2, 3), (2, 9), (8, 11), (14, 11.6), (16, 11.6)], "Paint", 28); lathe((6, 0, 49), (1, 0, 0), [(0, 12.2), (2.2, 12.2)], "Chrome", 28); ball((8, 0, 49), (6, 22, 22), "Head", 22)
     for y in (-6, 6): lathe((-17, y, 62), (-.5, 0, 1), [(0, 5), (4, 5.2), (4.6, 4.6)], "Chrome", 16)
-    arc((8, 0, -10), 37, 28, 165, 17, "Paint")
+    if high: arc((8, 0, -10), 47, 35, 150, 15, "Paint")
+    else: arc((8, 0, -10), 37, 28, 165, 17, "Paint")
 fork(); finish("SM_BikeFork")
 
 # ------------------------------------------------------------------ rider, pivot (-22, Y, 42)

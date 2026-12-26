@@ -97,6 +97,9 @@ void AStormGameMode::UpdateRaiders(float Dt)
 	FVector P, T, R;
 	World->Sample(S, P, T, R);
 	const float Forward = Bike->ForwardCms(), Across = FVector::DotProduct(Bike->GetVelocity(), R);
+	// Beside the wide car they keep further out, and it takes less to knock them down.
+	const FBikeSpec& Me = Bike->Spec();
+	const float More = Me.Half - 62.f, Apart = 240.f + More, Touch = 122.f + More, Reach = 87.f + Me.Long;
 	const bool bOpen = RoadOpen(S, S + 3500.f);
 	for (int32 i = 0; i < 2; ++i)
 	{
@@ -132,12 +135,12 @@ void AStormGameMode::UpdateRaiders(float Dt)
 		{
 			const bool bLeave = X.State == FRaider::Leave;
 			// The other side, if there is no room on this one.
-			if (!bLeave && FMath::Abs(Lat + X.Side * 240.f) > Room && FMath::Abs(Lat - X.Side * 240.f) < Room && FMath::Abs(Ds) > 330.f) X.Side *= -1.f;
+			if (!bLeave && FMath::Abs(Lat + X.Side * Apart) > Room && FMath::Abs(Lat - X.Side * Apart) < Room && FMath::Abs(Ds) > 330.f) X.Side *= -1.f;
 			const float Pace = bLeave ? FMath::Max(Forward - 900.f, 0.f) : Forward + FMath::Clamp((70.f - Ds) * 0.8f, -700.f, 1100.f);
 			X.Speed = FMath::FInterpConstantTo(X.Speed, Pace, Dt, 1700.f);
-			const float Want = SteerClear(X.S, X.Lat, X.Speed, FMath::Clamp(Lat + X.Side * 240.f, -Room, Room), 1.4f, false);
+			const float Want = SteerClear(X.S, X.Lat, X.Speed, FMath::Clamp(Lat + X.Side * Apart, -Room, Room), 1.4f, false);
 			X.Lat += FMath::Clamp((Want - X.Lat) * 3.f, -520.f, 520.f) * Dt;
-			if (!bLeave && X.Rest <= 0.f && FMath::Abs(Ds) < 170.f && FMath::Abs(FMath::Abs(Dl) - 240.f) < 75.f && !Bike->IsAirborne() && !Bike->IsTipped())
+			if (!bLeave && X.Rest <= 0.f && FMath::Abs(Ds) < 170.f && FMath::Abs(FMath::Abs(Dl) - Apart) < 75.f && !Bike->IsAirborne() && !Bike->IsTipped())
 			{
 				X.State = FRaider::Swing;
 				X.Side = FMath::Sign(Dl);
@@ -157,15 +160,15 @@ void AStormGameMode::UpdateRaiders(float Dt)
 
 		// Side against side: whoever is pushing harder stays up.
 		const float Side = FMath::Sign(X.Lat - Lat);
-		if (X.State != FRaider::Leave && FMath::Abs(X.S - S) < 185.f && FMath::Abs(X.Lat - Lat) < 122.f && !Bike->IsAirborne())
+		if (X.State != FRaider::Leave && FMath::Abs(X.S - S) < Reach && FMath::Abs(X.Lat - Lat) < Touch && !Bike->IsAirborne())
 		{
-			if (Across * Side > 130.f) { X.Side = Side; DropRaider(X, TEXT("RAIDER DOWN"), 350); continue; }
+			if (Across * Side > (Me.bCar ? 60.f : 130.f)) { X.Side = Side; DropRaider(X, TEXT("RAIDER DOWN"), 350); continue; }
 			if (bSwing)
 			{
 				++Rammed;
-				Cast<UPrimitiveComponent>(Bike->GetRootComponent())->AddImpulse(R * -Side * 430.f, NAME_None, true);
-				Bike->Knock(0.25f, 0.92f);
-				Bike->Hurt(7.f * FGarage::Breakage(Save->Level(EPart::Padding)));
+				Cast<UPrimitiveComponent>(Bike->GetRootComponent())->AddImpulse(R * -Side * 430.f * Me.Tough, NAME_None, true);
+				Bike->Knock(0.25f * Me.Tough, 0.92f);
+				Bike->Hurt(7.f * Me.Tough * FGarage::Breakage(Save->Level(EPart::Padding)));
 				World->Crash(P + R * (Lat + X.Lat) * 0.5f + FVector(0, 0, 60.f), Bike->GetVelocity(), 0.3f);
 				Sound(TEXT("S_Crash"), 0.6f, 1.2f);
 				HitCooldown = 0.8f;
@@ -177,7 +180,7 @@ void AStormGameMode::UpdateRaiders(float Dt)
 				X.Side = Side;
 				X.Rest = 2.2f;
 			}
-			X.Lat = Lat + Side * 122.f;
+			X.Lat = Lat + Side * Touch;
 		}
 		else if (X.State == FRaider::Swing && (X.Clock > 1.15f || (X.Lat - Lat) * X.Side < -125.f))
 		{
@@ -209,7 +212,7 @@ FString AStormGameMode::GhostSlot() const { return FString::Printf(TEXT("%sGhost
 void AStormGameMode::DropTestGhosts()
 {
 	if (SaveSlot != TEXT("StormRunTest")) return;
-	for (int32 i = 0; i < FDelivery::All().Num() * 2; ++i) UGameplayStatics::DeleteGameInSlot(FString::Printf(TEXT("%sGhost%d_%d"), *SaveSlot, i / 2 + 1, i % 2), 0);
+	for (int32 i = 0; i < FDelivery::All().Num() * FBikeSpec::Count; ++i) UGameplayStatics::DeleteGameInSlot(FString::Printf(TEXT("%sGhost%d_%d"), *SaveSlot, i / FBikeSpec::Count + 1, i % FBikeSpec::Count), 0);
 }
 int32 AStormGameMode::RoadMark() const { return World->Job().Seed * 100000 + FMath::RoundToInt(World->BeaconS() / 100.f); }
 
@@ -230,7 +233,7 @@ void AStormGameMode::UpdateGhost()
 	// Put back on the road after a crash: do not slide there.
 	const float K = FMath::Abs(B.X - A.X) > 1000.f ? 0.f : At - i;
 	const float Gs = FMath::Lerp(A.X, B.X, K), Gl = FMath::Lerp(A.Y, B.Y, K), Speed = K > 0.f ? (B.X - A.X) / UStormGhost::Step : 0.f;
-	GhostLean = BestWay->Bike == 1 ? FMath::Lerp(GhostLean, FMath::Clamp((B.Y - A.Y) / UStormGhost::Step * 0.05f, -28.f, 28.f), 0.08f) : 0.f;
+	GhostLean = !FBikeSpec::Get(BestWay->Bike).bSide && !FBikeSpec::Get(BestWay->Bike).bCar ? FMath::Lerp(GhostLean, FMath::Clamp((B.Y - A.Y) / UStormGhost::Step * 0.05f, -28.f, 28.f), 0.08f) : 0.f;
 	GhostS = Gs;
 	const float Off = FVector2D(Gs - S, Gl - Lat).Size(), Seen = FMath::Clamp((Off - 260.f) / 500.f, 0.f, 1.f);
 	if (Seen <= 0.f || Gs < S - 1500.f || Gs > S + 40000.f) World->HideBike(World->Ghost);
@@ -283,7 +286,7 @@ void AStormGameMode::UpdateHints(float Dt)
 	if (Show(Bolt, World->StrikeIn > 0.f, TEXT("LIGHTNING    It strikes inside the glowing ring. Steer round it"))) return;
 	bool bJump = false;
 	for (const FJump& J : World->Job().Jumps) if (const float At = World->GetStretches()[J.Stretch].From + J.At; At > S && At < S + Fwd * 4.f) bJump = true;
-	if (Show(Air, bJump, FString::Printf(TEXT("JUMP    %s in the air for a trick. Let go before you land"), *Key(TEXT("SPACE"), TEXT("B"))))) return;
+	if (Show(Air, bJump && !Bike->Spec().bCar, FString::Printf(TEXT("JUMP    %s in the air for a trick. Let go before you land"), *Key(TEXT("SPACE"), TEXT("B"))))) return;
 	if (Show(Slow, Boost > 0.35f && World->BarrierBetween(S + 1500.f, S + Fwd * 3.f), FString::Printf(TEXT("TIGHT GAP    Hold %s to slow time. It uses up boost"), *Key(TEXT("CTRL"), TEXT("LB"))))) return;
 	const bool bTruck = World->Trucks.ContainsByPredicate([&](const FTruck& K) { return K.Dir > 0.f && K.S > S && K.S < S + 4500.f && FMath::Abs(K.Lat - Lat) < 260.f; });
 	if (Show(Honk, bTruck, FString::Printf(TEXT("%s sounds the horn. Trucks and people give way"), *Key(TEXT("H"), TEXT("X"))))) return;

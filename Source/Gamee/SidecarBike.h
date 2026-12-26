@@ -20,7 +20,25 @@ struct FBikeSpec
 	float Shake, TargetScale;
 	/** Pitch of the engine sound. */
 	float Voice;
-	static constexpr int32 Count = 2;
+	/** Share of the usual slipping in rain and snow. */
+	float Weather;
+	const TCHAR* Body; const TCHAR* Fork; const TCHAR* Wheel;
+	/** The rider lies along the tank in racing leathers; there is a sidecar. */
+	bool bLow, bSide;
+	/** Four wheels and a roof: it neither leans nor ducks, and nobody does tricks in it. */
+	bool bCar = false;
+	/** Share of a knock that gets through, of the wind that is felt, and what a delivery pays for the bigger load. */
+	float Tough = 1.f, Wind = 1.f, Pay = 1.f;
+	/** Half the width and half the length, and the weight. */
+	float Half = 62.f, Long = 98.f, Kg = 340.f;
+	/** What to call it. */
+	const TCHAR* Called() const { return bCar ? TEXT("CAR") : TEXT("BIKE"); }
+	/** Where the rider sits, from the middle of the machine at road height. */
+	FVector Seat() const { return bCar ? FVector(-22.f, -12.f, 64.f) : FVector(-22.f, bSide ? -30.f : 0.f, 84.f); }
+	/** Wheels at rest, from the same place. Front ones first. */
+	TArray<FVector> Wheels() const;
+	bool Steers(int32 At) const { return At == 0 || (bCar && At == 1); }
+	static constexpr int32 Count = 5;
 	static const FBikeSpec& Get(int32 i);
 };
 
@@ -46,13 +64,19 @@ public:
 	int32 Gear() const;
 	/** Speed at which gear G (1 to 5) begins, in km/h. */
 	float GearStart(int32 G) const;
-	/** Swaps the machine: 0 the sidecar, 1 the sport bike. */
+	/** Swaps the machine: an FBikeSpec by number. */
 	void SetBike(int32 i);
 	const FBikeSpec& Spec() const { return FBikeSpec::Get(Bike); }
 	bool IsAirborne() const { return AirTime > 0.12f; }
 	bool IsTipped() const { return GetActorUpVector().Z < 0.35f; }
 	/** Sideways slip of the tyres, for the skid sound. */
 	float SlideCms() const { return FMath::Abs(Slide); }
+	/** 0 while the tyres hold, 1 when they have let go altogether. */
+	float Skid = 0.f;
+	/** How uneven the ground is here: 0 smooth floor, 1 broken pavement. */
+	float Rough = 0.25f;
+	/** Where the back wheel meets the road. */
+	FVector TailAt() const { return GetActorTransform().TransformPosition(FVector(Spec().bCar ? -106.f : -68.f, Spec().Seat().Y, -36.f)); }
 	bool IsPushing() const { return Throttle > 0.5f; }
 
 	UPROPERTY(EditAnywhere, Category = "Handling") float TopSpeed = 2750.f;
@@ -69,6 +93,9 @@ public:
 
 	/** Recolours the bottles in the sidecar to suit the delivery. */
 	void SetCargo(const FLinearColor& Color, float Metallic);
+	float NightNow = -1.f;
+	/** Turns the headlight up for the dark, 0 to 1. */
+	void SetNight(float Dark);
 	/** Fits an engine: factors on what this machine comes with. */
 	void Tune(float Speed, float Pull);
 	/** Colours the machine and the rider's helmet. On the sport bike the leathers match the helmet. */
@@ -99,17 +126,19 @@ public:
 	void Knock(float Seconds, float Keep);
 	/** The way the road runs here: after a crash the bike comes round to it instead of shooting across into the other wall. */
 	FVector RoadDir = FVector::ZeroVector;
+	/** Which bike this is: an index into FBikeSpec. */
+	int32 GetKind() const { return Bike; }
 	bool IsStunned() const { return Stun > 0.f; }
 	/** 0 when sound, 1 when it can hardly go on. */
 	float Ruin() const { return FMath::Clamp(1.f - Condition / 80.f, 0.f, 1.f); }
-	FVector EngineAt() const { return GetActorTransform().TransformPosition(FVector(6.f, Bike == 1 ? 0.f : -30.f, 12.f)); }
+	FVector EngineAt() const { return GetActorTransform().TransformPosition(Spec().bCar ? FVector(105.f, 0.f, 50.f) : FVector(6.f, Spec().bSide ? -30.f : 0.f, 12.f)); }
 	/** Tilts the camera up to show the beacon. */
 	bool bLookUp = false;
 
 private:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UBoxComponent> Chassis;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
-	UPROPERTY() TObjectPtr<USceneComponent> Wheels[3];
+	UPROPERTY() TObjectPtr<USceneComponent> Wheels[4];
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Body;
 	UPROPERTY() TObjectPtr<USceneComponent> Forks;
 	UPROPERTY() TObjectPtr<USceneComponent> Rider;
@@ -119,7 +148,19 @@ private:
 	int32 Bike = 0;
 	/** Seconds the rider has no control after a hard knock; which way things got bent; how hard the view shakes. */
 	float Settle = 0.f, Stun = 0.f, Bent = 1.f, Jolt = 0.f, CrashWait = 0.f;
-	float LeanNow = 0.f, BoostSmooth = 0.f;
+	float LeanNow = 0.f, BoostSmooth = 0.f, Dive = 0.f;
+	/** Which way the weight is thrown, in g: forwards is negative. Nose up or down in degrees and body sunk on its springs, each with its own speed. */
+	float Weight = 0.f, Nose = 0.f, NoseSpeed = 0.f, Sunk = 0.f, SunkSpeed = 0.f;
+	int32 LastGear = 1;
+	float ShiftWait = 0.f;
+	/** The rider, once thrown off. */
+	bool bThrown = false;
+	FVector ThrowVel = FVector::ZeroVector, ThrowSpin = FVector::ZeroVector;
+	void ThrowRider(const FVector& Vel);
+	void UpdateThrown(float Dt);
+	void SeatRider();
+	/** Height of the bumps in the road, in cm. */
+	float Bump(const FVector& At) const;
 	UPROPERTY() TObjectPtr<class UPointLightComponent> TailLight;
 	UPROPERTY() TObjectPtr<class USpotLightComponent> HeadLight;
 
@@ -132,6 +173,8 @@ private:
 	UFUNCTION() void HandleHit(UPrimitiveComponent* Comp, AActor* Other, UPrimitiveComponent* OtherComp, FVector Impulse, const FHitResult& Hit);
 	UStaticMeshComponent* Part(USceneComponent* Parent, const TCHAR* Model, FVector Loc);
 	void BuildVisuals();
+	/** Gives the solid part the size and weight of this machine. */
+	void Shape();
 	void Drive(float Dt);
 	void Animate(float Dt);
 	void MoveCamera(float Dt);

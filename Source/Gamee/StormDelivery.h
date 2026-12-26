@@ -12,6 +12,9 @@ enum class EGoal : uint8 { Perfect, Tricks, Ducks, Dodges, Near, Drift, Combo, S
 struct FGoal { EGoal Kind; float Need; FString Say() const; };
 enum class EWeather : uint8 { Dry, Rain, Snow };
 
+/** A point on the way round a race: where, which way, how far round, and the same in street terms. */
+struct FRaceSpot { FVector P, F; float U = 0.f, S = 0.f, Dir = 1.f, Half = 200.f; bool bTurn = false; };
+
 /** The light a delivery is ridden in, before the storm arrives and once inside it. */
 struct FMood
 {
@@ -43,6 +46,8 @@ struct FDelivery
 	/** The road as it is written down. Lay() turns it into the three lists below. */
 	TArray<FLeg> Legs;
 	void Lay();
+	/** Metres of road. */
+	float Long = 0.f;
 	TArray<FPiece> Pieces;
 	/** Three bonuses, each paid for once. */
 	TArray<FGoal> Goals;
@@ -124,6 +129,11 @@ public:
 	UPROPERTY() TArray<FBestRide> Best;
 	/** 0 to 10. */
 	UPROPERTY() int32 Volume = 8;
+	UPROPERTY() int32 Music = 8;
+	/** Parts of the story already seen: ten scenes before the deliveries, ten after, and the ending at 20. */
+	UPROPERTY() int32 Told = 0;
+	/** Time of day in free ride. */
+	UPROPERTY() float Hour = 15.5f;
 	/** Machine last chosen: 0 the sidecar, 1 the sport bike. */
 	UPROPERTY() int32 Bike = 0;
 
@@ -132,6 +142,8 @@ public:
 	/** Free ride: hidden parcels found and jobs done, one bit each. */
 	UPROPERTY() int32 Found = 0;
 	UPROPERTY() int32 JobsDone = 0;
+	/** Light towers lit at least once, one bit each. */
+	UPROPERTY() int32 Lights = 0;
 	/** How often each hint has been shown, one per EHint. */
 	UPROPERTY() TArray<int32> Taught;
 
@@ -156,8 +168,7 @@ public:
 	void Store(const FString& Slot);
 	/** Files a finished ride. Returns true if any best was beaten. */
 	bool Record(int32 Delivery, int32 Stars, float Time, float Cargo, int32 Score);
-	/** A delivery opens once the one before it has been done. */
-	bool IsOpen(int32 Delivery) const { return Delivery == 0 || (Best.IsValidIndex(Needs(Delivery)) && Best[Needs(Delivery)].Stars > 0); }
-	/** The special jobs open early: only the first delivery has to be done. The last job needs the one before it. */
-	static int32 Needs(int32 Delivery) { return Delivery >= 5 && Delivery < 9 ? 0 : Delivery - 1; }
+	/** A delivery opens once the one before it has been done. One that was already won never shuts again. */
+	bool IsOpen(int32 Delivery) const { return Delivery == 0 || (Best.IsValidIndex(Delivery) && Best[Delivery].Stars > 0) || (Best.IsValidIndex(Needs(Delivery)) && Best[Needs(Delivery)].Stars > 0); }
+	static int32 Needs(int32 Delivery) { return Delivery - 1; }
 };

@@ -18,20 +18,20 @@ struct FRoadStretch { EZone Zone; float From, To; };
 struct FRoutePoint { FVector P, T, R; float S; };
 
 /** One street of the free ride district. Start is where its written-down metres begin; First and Last are route points. */
-struct FStreet { const TCHAR* Name; float From, To, Start; int32 First, Last; };
+struct FStreet { const TCHAR* Name; float From, To, Start; int32 First, Last; /** Width of its own, half the road and one pavement, or 0 for what its kind of district has. */ float Half = 0.f, Walk = 0.f; };
 /** Where another street crosses or joins this one, how far the opening reaches either way, and whether it is open left and right. */
 struct FGap { float S, Half; int32 Street, Other; float OtherS; int32 Cross; bool bSide[2] = { false, false }; };
 /** A spot in the district: metres along a street, cm to the right of its middle, and cm up. */
 struct FPlace { int32 Street; float Along, Lat = 0.f, Z = 0.f; };
 /** Carry a parcel somewhere, ride through a line of marks against the clock, or score from stunts against the clock. */
-enum class EErrand : uint8 { Carry, Round, Show };
+enum class EErrand : uint8 { Carry, Round, Show, Race };
 /** A small job. Need is how easily a parcel breaks, a factor on the time allowed, or the points wanted. */
-struct FErrand { const TCHAR* Name; const TCHAR* Say; EErrand Kind; FPlace From; TArray<FPlace> To; float Need; int32 Pay; };
+struct FErrand { const TCHAR* Name; const TCHAR* Say; EErrand Kind; FPlace From; TArray<FPlace> To; float Need; int32 Pay; /** Only after dark. */ bool bNight = false; /** Deliveries to be won first. */ int32 Wins = 0; };
 /** The bike as seen from one street. Dir is the way it is heading, +1 or -1. */
 struct FOn { float S = 0.f, Lat = 0.f, Speed = 0.f, Dir = 1.f; bool bIn = false; };
 /** One street's worth of a way through the district. */
 struct FHop { float From, To; };
-struct FFind { enum EKind { Stash, Can, Tools, Giver, Goal } Kind; FVector At; int32 First, Parts; bool bShown = true; /** Seconds until it comes back. */ float Back = 0.f; };
+struct FFind { enum EKind { Stash, Can, Tools, Giver, Cover, Goal } Kind; FVector At; int32 First, Parts; bool bShown = true; /** Seconds until it comes back. */ float Back = 0.f; };
 /** Four streets a truck goes round for ever. */
 struct FLap { struct FLeg { float Dir = 1.f, In = 0.f, Out = 0.f, Start = 0.f; } Legs[4]; float Long = 0.f; };
 
@@ -40,6 +40,8 @@ USTRUCT()
 struct FRoadBike
 {
 	GENERATED_BODY()
+	/** The parts that are the rider, so a bike can be left standing. */
+	UPROPERTY(Transient) TArray<TObjectPtr<class UStaticMeshComponent>> Person;
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Wheels;
 	/** Set when the whole bike is drawn with one material. */
@@ -52,7 +54,7 @@ struct FRoadBike
 struct FObstacle { float S, Lat, Radius; bool bBig; bool bScored = false; /** Speed along the route. */ float V = 0.f; /** Swings or rolls across the road. */ bool bMoves = false; };
 
 /** A cargo truck driving its lane. Dir is +1 along the route, -1 against it. */
-struct FTruck { float S, Dir, Cruise, From, To; int32 Skin, FirstObstacle; float Speed = 0.f, Lat = 0.f, Spin = 0.f, HornWait = 0.f, Yield = 0.f; FVector Pos = FVector::ZeroVector; bool bHonk = false; /** In the district: which way round the ring, and how far. */ int32 Lap = 0; float U = 0.f; };
+struct FTruck { float S, Dir, Cruise, From, To; int32 Skin, FirstObstacle; float Speed = 0.f, Lat = 0.f, Spin = 0.f, HornWait = 0.f, Yield = 0.f; FVector Pos = FVector::ZeroVector; bool bHonk = false; /** In the district: which way round the ring, and how far. */ int32 Lap = 0; float U = 0.f; /** A town car instead of a truck. */ bool bCar = false; float HalfLong() const { return bCar ? 165.f : 318.f; } float Spread() const { return bCar ? 90.f : 240.f; } float Wide() const { return bCar ? 95.f : 130.f; } };
 
 /** What a person is doing when nothing is bearing down on them. */
 enum class EHabit : uint8 { Walk, Hang, Talk, Fold };
@@ -70,6 +72,10 @@ struct FWalker
 	int32 Street = 0, Slot = INDEX_NONE;
 	FVector At = FVector::ZeroVector;
 	bool bScored = false;
+	/** 1 when they have gone in out of the storm. */
+	float In = 0.f;
+	/** Who they are playing in a scene, or -1. */
+	int32 Role = INDEX_NONE;
 };
 
 /** Something that wakes up as the rider comes near. T is the time since it did, or below 0. */
@@ -121,6 +127,8 @@ public:
 	float VisibilityMetres() const { return 40.f / FMath::Max(FogNow, 0.02f); }
 	void LightBeacon();
 	void UpdateBeacon(float Dt);
+	/** Weather changes at once at the next update, as after a cut in the opening film. */
+	void SnapWeather() { bWeatherReady = false; }
 	/** People drawn right now, and the most ever wanted at once. */
 	int32 CrowdShown = 0, CrowdPeak = 0;
 	/** Material for a named slot on one of the Blender models, e.g. Chrome or Leather. Main overrides the "Main" slot's colour. */
@@ -160,6 +168,51 @@ public:
 	TArray<FHop> WayTo(float From, float To) const;
 	void UpdateFinds(float Dt);
 	void ShowFind(FFind& X, bool bShow);
+	// The story (StormStory.cpp)
+	/** Streets of the district that have come back to life. The others are darker and emptier. */
+	bool Awake[7] = { true, true, true, true, true, true, true };
+	bool IsAwake(float S) const { return !IsFree() || Awake[WakesWith(StreetAt(S))]; }
+	/** The seven old streets come back one by one, each with a few of the lanes and new streets. */
+	static int32 WakesWith(int32 Street);
+	/** People borrowed from the crowd for a scene, as they were before. */
+	TArray<TPair<int32, FWalker>> Stage;
+	float StageS = 0.f;
+	int32 PutOnStage(int32 Role, int32 Body, float S, float Lat, float Stand);
+	void ClearStage();
+	FVector FaceOf(int32 Walker) const;
+	/** Everybody's height as a share of the model's. Nell, Tomas and Kestrel have their own. */
+	float SizeOf(int32 Walker) const { const int32 Part = Walkers[Walker].Role; return Part == 0 ? 0.98f : Part == 1 ? 1.0f : Part == 2 ? 1.02f : 0.92f + 0.15f * FMath::Frac(Walker * 0.61803f); }
+	/** The rival's bike in a scene, and one that stands in for the rider's in the last film. */
+	UPROPERTY(Transient) FRoadBike Guest;
+	UPROPERTY(Transient) FRoadBike Double;
+	void LeaveBike(FRoadBike& B, float S, float Lat, float Turn);
+	FVector LanternOf(int32 Tower) const { return LanternAt.IsValidIndex(Tower) ? LanternAt[Tower] : FVector::ZeroVector; }
+
+	// The time of day in the district (StormDay.cpp)
+	float Hour = 16.f, Dark = 0.f;
+	bool IsNight() const { return Hour < 5.2f || Hour > 20.2f; }
+	void SetHour(float H);
+	void UpdateDay(float Dt);
+	// Street races (StormRace.cpp)
+	UPROPERTY(Transient) FRoadBike Racers[3];
+	TArray<FRaceSpot> RaceWay(float From, const TArray<FPlace>& Marks) const;
+	void ShowRacer(int32 i, const FRaceSpot& A, const FRaceSpot& B, float K, float Lat, float Speed, float Lean, float Slide, float Dt);
+
+	// The storm in the district (StormSquall.cpp)
+	/** 0 = people go about their day, 1 = everybody has run indoors. It also raises the wind. */
+	float Alarm = 0.f;
+	static int32 TowerCount();
+	static const TCHAR* TowerName(int32 i);
+	/** Where a light tower is switched on, and where the roofs to hide under stand. */
+	FPlace SwitchPlace(int32 i) const;
+	FPlace CoverPlace(int32 i) const;
+	static int32 CoverCount();
+	bool IsUnderCover(const FVector& At, float S) const;
+	float NearestCover(float S) const;
+	void LightTower(int32 i);
+	void PutOut();
+	void ShowCovers(bool bShow) { for (FFind& X : Finds) if (X.Kind == FFind::Cover) ShowFind(X, bShow); }
+	float Shoulder(float S) const;
 	/** Stands the green mark somewhere, or puts it away. */
 	void MoveGoal(const FVector* At);
 
@@ -210,9 +263,9 @@ public:
 	TArray<float> Booms;
 
 private:
-	enum EGroup { Wall0, Wall1, Wall2, Wall3, Window, WindowLit, Shop, ShopLit, Glow, Trim, Metal, Awning0, Awning1, Awning2, Canopy0, Canopy1, Canopy2,
+	enum EGroup { Wall0, Wall1, Wall2, Wall3, Window, WindowLit, Shop, ShopLit, WindowDusk, ShopDusk, Glow, Trim, Metal, Awning0, Awning1, Awning2, Canopy0, Canopy1, Canopy2,
 		Cloth0, Cloth1, Cloth2, Crate, Barrel, Pipe, Cable, Guard, Ramp, Person0, Person1, Person2, Person3, Person4, Person5, PersonFar0, PersonFar1, PersonFar2, PersonFar3, PersonFar4, PersonFar5, PersonTiny0, PersonTiny1, PersonTiny2, PersonTiny3, PersonTiny4, PersonTiny5, Dust, Lamp, Ground, Water,
-		Balcony, AirCon, Stall, Tank, Sign, Truck0, Truck1, TruckWheel, LampPost, Far0, Far1, Beacon, Lens, DamTower, Trash, Rubble, Papers, Junk, Flag, Jersey, Trestle, Wagon0, Wagon1, Container0, Container1, Container2, Rock, Arch, Ship, Spark, Chip, Puff, GroupCount };
+		Balcony, AirCon, Stall, Tank, Sign, Truck0, Truck1, TruckWheel, Car0, Car1, CarWheel, LampPost, Far0, Far1, Beacon, Lens, DamTower, Trash, Rubble, Papers, Junk, Flag, Jersey, Trestle, Wagon0, Wagon1, Container0, Container1, Container2, Rock, Arch, Ship, Spark, Chip, Puff, Kerb, Mark, Stone, Tree0, Tree1, Ivy, Planter, GroupCount };
 
 	UPROPERTY() TObjectPtr<class UDirectionalLightComponent> Sun;
 	UPROPERTY() TObjectPtr<class USkyAtmosphereComponent> Atmosphere;
@@ -292,7 +345,8 @@ private:
 
 	static constexpr float TurnRoom = 1300.f;
 	static constexpr float TurnLong = 1500.f;
-	FLap Laps[2];
+	static constexpr int32 LapCount = 4;
+	FLap Laps[LapCount];
 	FVector RiderAt = FVector(0, 0, -1e6f), RiderFwd = FVector::ForwardVector;
 	/** Bodies nobody is using, by model. */
 	TArray<int32> Bodies[6];
@@ -307,14 +361,26 @@ private:
 	void BuildFreeCrowd();
 	float Dressed(FWalker& W, int32 i, float Far);
 	void BuildFinds();
+	void BuildStormPlaces();
+	void BuildRacers();
+	FMood Mood;
+	FRotator SunNow = FRotator::ZeroRotator;
+	float LampsNow = -1.f;
+	bool bShopsLit = false, bRoomsLit = false;
+	TArray<TPair<TWeakObjectPtr<class UPointLightComponent>, float>> Lamps;
+	bool NearStormPlace(float S, float Room) const;
+	/** The lantern of each light tower, and which of them is lit. */
+	TArray<FVector> LanternAt;
+	int32 LensAt = 0;
+	void MakeBeam(const FTransform& Lantern, const FVector& Light);
 	int32 Thing(const TCHAR* Model, FVector At, FVector Size, FRotator Turn, UMaterialInterface* M, float Cull);
 	float ProjectOn(int32 Street, const FVector& Pos, float& OutLat) const;
 	bool Inside(int32 Street, float S, float Lat, float Margin) const;
 	float ProjectFree(const FVector& Pos, float Hint, float& OutLat) const;
 	float DistrictWeather(float S, EWeather W) const;
 	void AddTruck(float S, float Dir, float From, float To);
-	void PlaceTruck(int32 i, const FVector& Fwd, TArray<FTransform>* X, TArray<FTransform>& W, bool bJump);
-	void FinishTrucks(const TArray<FTransform>* X, const TArray<FTransform>& W, bool bStill);
+	void PlaceTruck(int32 i, const FVector& Fwd, TArray<FTransform>* X, TArray<FTransform>* W, bool bJump);
+	void FinishTrucks(const TArray<FTransform>* X, const TArray<FTransform>* W, bool bStill);
 
 	TArray<FRoutePoint> Route;
 	TArray<FRoadStretch> Stretches;
@@ -331,6 +397,10 @@ private:
 	void Build();
 	void BuildRoute();
 	void BuildRoad();
+	/** Is there a pavement on this side here? Not across the mouth of another street. */
+	bool HasWalk(float S, float Side) const;
+	/** Kerb stones, road paint, street trees. */
+	void BuildPavement();
 	void BuildGuards();
 	void BuildCity();
 	void BuildHall(const FRoadStretch& Z);
@@ -343,7 +413,6 @@ private:
 	void BuildAir();
 	void BuildCrowd();
 	void Flush();
-	float Shoulder(float S) const;
 	UMaterialInstanceDynamic* Tint(FLinearColor C, float Rough, float Emissive);
 	/** Queue a mesh at route coordinates. Z is the height of its underside above the road. */
 	void Put(EGroup G, float S, float Lat, float Z, FVector Size, float Yaw = 0.f, float Pitch = 0.f, float Roll = 0.f);

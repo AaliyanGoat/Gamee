@@ -1,7 +1,10 @@
 # Imports Tools/art/snd into /Game/StormRun/Sounds. Safe to run again.
 import unreal, os, glob
-D = "/Game/StormRun/Sounds"; LOOPS = {"S_Engine", "S_Truck", "S_Wind", "S_Storm", "S_Crowd", "S_Foundry", "S_Skid", "S_Rain"}
+D = "/Game/StormRun/Sounds"; LOOPS = {"S_Engine", "S_Truck", "S_Wind", "S_Storm", "S_Crowd", "S_Foundry", "S_Skid", "S_Rain", "S_RideCalm", "S_RideDrive", "S_RideStorm"}
 files = sorted(glob.glob("C:/UnrealProjects/Gamee/Tools/art/snd/*.wav")); tasks = []
+# Only what is new or changed since it was last imported
+def made(f): return D.replace("/Game", "C:/UnrealProjects/Gamee/Content") + "/" + os.path.basename(f)[:-4] + ".uasset"
+files = [f for f in files if not os.path.exists(made(f)) or os.path.getmtime(f) > os.path.getmtime(made(f))]
 for f in files:
     t = unreal.AssetImportTask()
     for k, v in dict(filename=f, destination_path=D, automated=True, replace_existing=True, save=False).items(): t.set_editor_property(k, v)

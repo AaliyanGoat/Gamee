@@ -44,6 +44,20 @@ elif MODE == "sport":
     load("SM_SportBody"); load("SM_SportFork",(72,0,0)); load("SM_SportRider",(-22,0,42))
     for l in ((80,0,-10),(-68,0,-10)): load("SM_SportWheel", l)
     shot("sport_side.png",(20,-420,70),(0,0,30)); shot("sport_front.png",(330,240,120),(0,0,30)); shot("sport_back.png",(-330,120,150),(0,0,30))
+elif MODE == "car":
+    C.update(Main=(.1,.16,.2), Pane=(.25,.35,.4), Head=(1,.95,.8), Tail=(.8,.05,.03), Straw=(.7,.55,.25), Helmet=(.05,.05,.05), Scarf=(.5,.05,.04))
+    for y,n in ((0,"SM_CarBody"),(-420,"SM_TownCar")):
+        load(n,(0,y,0))
+        for x in (106,-106):
+            for q in (-1,1): load("SM_CarWheel",(x,y+60*q,32),rot=(0,0,0 if q>0 else 180))
+    for n in ("SM_Rider","SM_RiderBody","SM_RiderHead"): load(n,(-22,-12,64))
+    shot("car_side.png",(20,-330,120),(0,0,90),26); shot("car_side2.png",(0,640,130),(0,0,85),50); shot("car_front.png",(480,330,190),(0,0,80),50); shot("car_back.png",(-520,260,260),(0,0,90),50); shot("town.png",(480,-780,190),(0,-420,80),50); shot("town2.png",(-480,-780,220),(0,-420,80),50); shot("car_chase.png",(-560,0,260),(200,0,120),30); shot("car_driver.png",(230,-170,170),(0,-27,120),50)
+elif MODE in ("scram", "stream"):
+    k = MODE == "scram"; C.update(Paint=(.05,.2,.35) if k else (.5,.3,.08))
+    load("SM_ScramBody" if k else "SM_StreamBody"); load("SM_ScramFork" if k else "SM_SportFork",(72,0,0))
+    for n in ("SM_Rider","SM_RiderBody","SM_RiderHead") if k else ("SM_SportRider","SM_SportRiderBody"): load(n,(-22,0,42))
+    for l in ((80,0,-10),(-68,0,-10)): load("SM_ScramWheel" if k else "SM_StreamWheel", l)
+    shot(MODE+"_side.png",(20,420,70),(0,0,30)); shot(MODE+"_front.png",(330,240,120),(0,0,30)); shot(MODE+"_back.png",(-330,120,150),(0,0,30))
 else:
     for i,(n,sz) in enumerate([("SM_Window",(214,17,159)),("SM_Shop",(119,16,199)),("SM_Balcony",(200,110,116)),("SM_AirCon",(70,50,56)),("SM_Barrel",(70,70,100)),("SM_Crate",(104,104,99)),("SM_Awning",(330,240,40)),("SM_Stall",(260,90,100)),("SM_WaterTank",(180,180,225))]):
         load(n,((i%5)*300,0,(i//5)*300),[v/100 for v in sz])

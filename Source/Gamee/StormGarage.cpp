@@ -15,7 +15,7 @@ FString FGarage::Effect(EPart Part, int32 Level)
 	{
 	case EPart::Engine: return FString::Printf(TEXT("%d%% more speed, %d%% more pull"), Percent(TopSpeed(Level) - 1.f), Percent(Acceleration(Level) - 1.f));
 	case EPart::Tyres: return FString::Printf(TEXT("rain and snow cost %d%% less grip"), Percent(1.f - WetLoss(Level)));
-	case EPart::Padding: return FString::Printf(TEXT("knocks do %d%% less harm to cargo and bike"), Percent(1.f - Breakage(Level)));
+	case EPart::Padding: return FString::Printf(TEXT("knocks do %d%% less harm to cargo and machine"), Percent(1.f - Breakage(Level)));
 	default: return FString::Printf(TEXT("boost and slow time last %d%% longer"), Percent(1.f / BoostDrain(Level) - 1.f));
 	}
 }
@@ -28,7 +28,7 @@ int32 FGarage::PartCost(int32 Level)
 
 const TCHAR* FGarage::LookName(ELook Look)
 {
-	static const TCHAR* Names[] = { TEXT("BIKE"), TEXT("PAINT"), TEXT("HELMET") };
+	static const TCHAR* Names[] = { TEXT("RIDE"), TEXT("PAINT"), TEXT("HELMET") };
 	return Names[(int32)Look];
 }
 
@@ -36,7 +36,10 @@ const TArray<FLookItem>& FGarage::Items(ELook Look)
 {
 	static const TArray<FLookItem> Bikes = {
 		{ FBikeSpec::Get(0).Name, 0, FLinearColor::White, 0.f, INDEX_NONE },
-		{ FBikeSpec::Get(1).Name, 2500, FLinearColor::White, 0.f, INDEX_NONE } };
+		{ FBikeSpec::Get(1).Name, 2500, FLinearColor::White, 0.f, INDEX_NONE },
+		{ FBikeSpec::Get(2).Name, 4000, FLinearColor::White, 0.f, INDEX_NONE },
+		{ FBikeSpec::Get(3).Name, 9000, FLinearColor::White, 0.f, INDEX_NONE },
+		{ FBikeSpec::Get(4).Name, 6000, FLinearColor::White, 0.f, INDEX_NONE } };
 	static const TArray<FLookItem> Paints = {
 		{ TEXT("RED"), 0, FLinearColor(.30f, .018f, .012f), .1f, INDEX_NONE },
 		{ TEXT("BLACK"), 150, FLinearColor(.012f, .012f, .013f), .2f, INDEX_NONE },

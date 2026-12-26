@@ -9,6 +9,7 @@
 class AStormWorld;
 class ASidecarBike;
 struct FHop;
+struct FErrand;
 
 enum class ERunState : uint8 { Ready, Riding, Won, Lost };
 enum class EScreen : uint8 { None, Title, Garage, Deliveries, Settings, Pause, Result };
@@ -104,6 +105,38 @@ public:
 	/** Which way along the street the rider is going, +1 or -1. Always +1 on a delivery. */
 	float Face = 1.f;
 
+	// Street races (StormRace.cpp)
+	struct FRacer { float U = 0.f, Lat = 0.f, Want = 0.f, Speed = 0.f, Lean = 0.f, Skill = 1.f, Rethink = 0.f, Rub = 0.f; int32 Spot = 0; };
+	FRacer Racing[3];
+	TArray<FRaceSpot> RaceWay;
+	/** Seconds to the start, and which place the rider is in. */
+	float RaceGo = 0.f;
+	int32 RacePlace = 0;
+	float RaceGaps[3] = {};
+	bool IsRace() const { return RaceWay.Num() > 0; }
+
+	// The storm in free ride (StormSquall.cpp)
+	enum class ESquall : uint8 { Clear, Coming, Raging, Passing } Squall = ESquall::Clear;
+	bool IsSquall() const { return Squall == ESquall::Coming || Squall == ESquall::Raging; }
+	/** Seconds in this part of the storm, seconds until it hits, and which light tower is wanted. */
+	float SquallClock = 0.f, SquallLimit = 1.f;
+	int32 SquallAt = -1;
+	bool bCovered = false;
+	static constexpr float SquallRage = 36.f;
+
+	// The opening film (StormIntro.cpp)
+	bool bIntro = false;
+	int32 IntroShot = 0;
+	float IntroClock = 0.f, ShotClock = 0.f;
+
+	// The story (StormStory.cpp)
+	bool bScene = false, bEnding = false, bFirstWin = false;
+	int32 Scene = 0, SceneLine = 0;
+	float SceneClock = 0.f;
+	int32 Wins() const;
+	int32 StreetsAwake() const;
+	FString WokeUp() const;
+
 	// Menus (StormMenu.cpp)
 	EScreen Screen = EScreen::None;
 	int32 Cursor = 0;
@@ -118,6 +151,12 @@ public:
 	int32 OnShow[FGarage::Looks] = {};
 	/** Seconds left to say why something could not be bought. */
 	float Refused = 0.f;
+	/** The whole city on show in free ride. */
+	bool bBigMap = false;
+	float SkidWait = 0.f;
+	/** Asked once whether to throw the old game away. */
+	bool bSure = false;
+	void NewGame();
 	/** The garage's lines: the bike, the upgrades, then paint, helmet and back. */
 	static bool LookAt(int32 Line, ELook& Out);
 	static bool PartAt(int32 Line, EPart& Out);
@@ -163,6 +202,22 @@ private:
 	void StartErrand(int32 i);
 	void EndErrand(bool bDone, const FString& Why = FString());
 	void NextMark();
+	float RaceLong = 0.f, RaceBase = 0.f;
+	int32 RaceMark = 0;
+	void StartRace(const FErrand& E);
+	void StopRace();
+	void UpdateRace(float Dt);
+	float RaceDone() const;
+	float SquallIn = 100.f, SquallGoal = 0.f, CoverTime = 0.f;
+	int32 SquallCount = 0, SquallWrecks = 0, Strikes = 0;
+	int32 SquallMode() const;
+	void ResetSquall();
+	void StartSquall();
+	void UpdateSquall(float Dt);
+	void EndSquall();
+	void LightUp();
+	void StrikeLanded();
+	void SetMusic();
 	/** -StormFree: does every job and finds every parcel. */
 	bool bFreeTest = false, bTourOn = false, bTourRun = false;
 	int32 TourAt = 0, TourSkips = 0;
@@ -196,6 +251,29 @@ private:
 	FVector2D LastMouse = FVector2D(-1.f, -1.f);
 	UPROPERTY() TObjectPtr<class ACameraActor> MenuCam;
 	float MenuClock = 0.f;
+	UPROPERTY() TObjectPtr<class ACameraActor> IntroCam;
+	UPROPERTY() TObjectPtr<class UAudioComponent> IntroMusic;
+	void StartIntro();
+	void CutTo(int32 Shot);
+	void UpdateIntro(float Real);
+	void EndIntro();
+	/** Where Nell, Tomas and Kestrel are in the crowd during a scene. */
+	int32 OnSet[3] = { -1, -1, -1 };
+	int32 ScenePic = -1, SceneStep = 0;
+	bool bScenes = false, bNextIsEnding = false;
+	void WakeStreets();
+	bool TryScene(int32 Which);
+	void StartScene(int32 Which);
+	void NextLine();
+	void EndScene();
+	void UpdateScene(float Real);
+	void Film(const FVector& From, const FVector& To, float Wide, float Sharp);
+	void RollEnding();
+	void StartEnding();
+	void EndEnding();
+	void CutEnding(int32 Shot);
+	void UpdateEnding(float Real);
+	void TestScenes();
 	FString SaveSlot;
 	void Open(EScreen To, int32 At = 0);
 	void Press(EMenuKey Key);
@@ -258,6 +336,10 @@ public:
 private:
 	void DrawMenu(AStormGameMode* G);
 	void DrawFree(AStormGameMode* G);
+	void DrawMap(AStormGameMode* G, bool bBig);
+	void DrawIntro(AStormGameMode* G);
+	void DrawScene(AStormGameMode* G);
+	void DrawEnding(AStormGameMode* G);
 	void Star(float X, float Y, float R, bool bWon);
 	void Text(const FString& T, float X, float Y, float Size, FLinearColor C, float AlignX = 0.f);
 	float U = 1.f;

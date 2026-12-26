@@ -6,7 +6,7 @@
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundWave.h"
 
-namespace { enum ELoop { Engine, Wind, Storm, Crowd, Foundry, Skid, Rain, LoopCount }; }
+namespace { enum ELoop { Engine, Wind, Storm, Crowd, Foundry, Skid, Rain, Calm, Riding, Danger, LoopCount }; }
 
 AStormAudio::AStormAudio()
 {
@@ -43,15 +43,21 @@ UAudioComponent* AStormAudio::Loop(const TCHAR* Name, bool bInWorld)
 void AStormAudio::BeginPlay()
 {
 	Super::BeginPlay();
-	for (const TCHAR* N : { TEXT("S_Engine"), TEXT("S_Wind"), TEXT("S_Storm"), TEXT("S_Crowd"), TEXT("S_Foundry"), TEXT("S_Skid"), TEXT("S_Rain") }) Loops.Add(Loop(N, false));
+	for (const TCHAR* N : { TEXT("S_Engine"), TEXT("S_Wind"), TEXT("S_Storm"), TEXT("S_Crowd"), TEXT("S_Foundry"), TEXT("S_Skid"), TEXT("S_Rain"), TEXT("S_RideCalm"), TEXT("S_RideDrive"), TEXT("S_RideStorm") }) Loops.Add(Loop(N, false));
 	for (int32 i = 0; i < 3; ++i) TruckLoops.Add(Loop(TEXT("S_Truck"), true));
 	// Load the effects now so the first crash does not hitch.
-	for (const TCHAR* N : { TEXT("S_Crash"), TEXT("S_Land"), TEXT("S_Glass"), TEXT("S_Rattle"), TEXT("S_Whoosh"), TEXT("S_Horn"), TEXT("S_Beacon"), TEXT("S_Lost"), TEXT("S_Boost"), TEXT("S_Thunder") }) Wave(N);
+	for (const TCHAR* N : { TEXT("S_Crash"), TEXT("S_Land"), TEXT("S_Glass"), TEXT("S_Rattle"), TEXT("S_Whoosh"), TEXT("S_Horn"), TEXT("S_Beacon"), TEXT("S_Lost"), TEXT("S_Boost"), TEXT("S_Thunder"), TEXT("S_Siren") }) Wave(N);
 }
 
 void AStormAudio::Play(const TCHAR* Name, float Volume, float Pitch)
 {
 	if (USoundWave* W = Wave(Name)) UGameplayStatics::PlaySound2D(this, W, Volume * Master, Pitch);
+}
+
+UAudioComponent* AStormAudio::Music(const TCHAR* Name)
+{
+	USoundWave* W = Wave(Name);
+	return W ? UGameplayStatics::SpawnSound2D(this, W, Master) : nullptr;
 }
 
 void AStormAudio::PlayAt(const TCHAR* Name, const FVector& Where, float Volume, float Pitch)
@@ -78,11 +84,13 @@ void AStormAudio::UpdateMix(float Dt, const AStormWorld* World, const ASidecarBi
 		1.05f * StormA + (Z == EZone::Pipe ? 0.18f : 0.03f),
 		(Z == EZone::Market ? 0.50f : Z == EZone::Steps || Z == EZone::Alley ? 0.30f : Z == EZone::Quay || Z == EZone::Yard ? 0.10f : 0.f) * (1.f - 0.75f * StormA),
 		Z == EZone::Hall ? 0.60f : Z == EZone::Yard || Z == EZone::Quarry ? 0.16f : 0.f,
-		Bike->IsAirborne() ? 0.f : FMath::Clamp((Bike->SlideCms() - 260.f) / 700.f, 0.f, 1.f) * 0.7f,
-		0.75f * World->RainNow };
+		Bike->IsAirborne() ? 0.f : FMath::Max(FMath::Clamp((Bike->SlideCms() - 260.f) / 700.f, 0.f, 1.f), 0.7f * Bike->Skid) * 0.7f,
+		0.75f * World->RainNow,
+		// Three parts of one piece, always playing in step.
+		MusicLevel * 0.60f * (1.f - 0.35f * Tense), MusicLevel * 0.62f * Drive, MusicLevel * 0.72f * FMath::SmoothStep(0.05f, 0.9f, Tense) };
 	for (int32 i = 0; i < LoopCount; ++i)
 	{
-		Volumes[i] = FMath::FInterpTo(Volumes[i], Target[i], Dt, i == Engine || i == Skid ? 9.f : 1.6f);
+		Volumes[i] = FMath::FInterpTo(Volumes[i], Target[i], Dt, i == Engine || i == Skid ? 9.f : i >= Calm ? 1.1f : 1.6f);
 		Loops[i]->SetVolumeMultiplier(Volumes[i] * Master);
 	}
 	Loops[Engine]->SetPitchMultiplier(Revs * Bike->Spec().Voice * (Z == EZone::Hall ? 0.98f : 1.f));

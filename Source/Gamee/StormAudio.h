@@ -24,12 +24,17 @@ public:
 	void Play(const TCHAR* Name, float Volume = 1.f, float Pitch = 1.f);
 	void PlayAt(const TCHAR* Name, const FVector& Where, float Volume = 1.f, float Pitch = 1.f);
 
+	/** The riding music, 0 to 1 each: how loud, how much the ride drives it, and how close the storm is. */
+	float MusicLevel = 0.f, Drive = 0.f, Tense = 0.f;
+	/** A piece of music that can be faded out. */
+	UAudioComponent* Music(const TCHAR* Name);
+
 private:
 	UPROPERTY() TMap<FName, TObjectPtr<USoundWave>> Waves;
 	UPROPERTY() TArray<TObjectPtr<UAudioComponent>> Loops;
 	UPROPERTY() TArray<TObjectPtr<UAudioComponent>> TruckLoops;
 	UPROPERTY() TObjectPtr<class USoundAttenuation> Near;
-	float Revs = 0.5f, Volumes[7] = {};
+	float Revs = 0.5f, Volumes[10] = {};
 
 	USoundWave* Wave(const TCHAR* Name);
 	UAudioComponent* Loop(const TCHAR* Name, bool bInWorld);
