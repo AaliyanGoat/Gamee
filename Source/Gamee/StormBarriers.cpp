@@ -767,7 +767,7 @@ void AStormWorld::UpdateBits(float Dt, float BikeS)
 			if (G == Spark) X.Add(FTransform(B.Vel.Rotation(), B.At, FVector(FMath::Clamp(B.Vel.Size() * .0005f, .03f, .5f), B.Size / 100.f, B.Size / 100.f) * (1.f - Part)));
 			else X.Add(FTransform(FQuat(B.Spin.GetSafeNormal(), B.Spin.Size() * B.Age), B.At, FVector(1.6f, 1.f, .35f) * B.Size / 100.f * FMath::Min(1.f, 4.f * (1.f - Part))));
 		}
-		if (bAny || bBitsShown[k]) Groups[G]->BatchUpdateInstancesTransforms(0, X, true, true, true);
+		if (bAny || bBitsShown[k]) Groups[G]->BatchUpdateInstancesTransforms(0, X, true, false, true);
 		bBitsShown[k] = bAny;
 	}
 }

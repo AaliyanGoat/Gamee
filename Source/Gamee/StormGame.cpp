@@ -793,6 +793,14 @@ void AStormGameMode::Tick(float Dt)
 	static const bool bBench = FParse::Param(FCommandLine::Get(), TEXT("StormBench"));
 	if (bBench) { Bench(Dt); return; }
 	StormPhone::Pace(FApp::GetDeltaTime());
+	StormPhone::Closeup(bScene || bEnding);
+	if (static bool bCount = FParse::Param(FCommandLine::Get(), TEXT("StormTriangles")); bCount && AutoTime > 8.f)
+	{
+		bCount = false;
+		FVector Eye; FRotator Look;
+		GetWorld()->GetFirstPlayerController()->GetPlayerViewPoint(Eye, Look);
+		World->CountTriangles(Eye, Look.Vector());
+	}
 	TestTouch(FApp::GetDeltaTime());
 	ReadTouch();
 	if (bMenuTest) TestMenu();

@@ -292,6 +292,9 @@ public:
 	/** Low crane booms over the road. */
 	TArray<float> Booms;
 
+	/** For tests: how many triangles each kind of thing puts in front of the camera. */
+	void CountTriangles(const FVector& Eye, const FVector& Way) const;
+
 private:
 	enum EGroup { Wall0, Wall1, Wall2, Wall3, Window, WindowLit, Shop, ShopLit, WindowDusk, ShopDusk, Glow, Trim, Metal, Awning0, Awning1, Awning2, Canopy0, Canopy1, Canopy2,
 		Cloth0, Cloth1, Cloth2, Crate, Barrel, Pipe, Cable, Guard, Ramp, Person0, Person1, Person2, Person3, Person4, Person5, PersonFar0, PersonFar1, PersonFar2, PersonFar3, PersonFar4, PersonFar5, PersonTiny0, PersonTiny1, PersonTiny2, PersonTiny3, PersonTiny4, PersonTiny5, PersonNell, PersonTomas, PersonKestrel, PersonEli, Dust, Lamp, Ground, Water,

@@ -21,7 +21,7 @@
 
 static const FName GenTag(TEXT("Generated"));
 
-int32 AStormWorld::Pool() { return StormPhone::On() ? 120 : 540; }
+int32 AStormWorld::Pool() { return StormPhone::Light() ? 120 : 540; }
 
 AStormWorld::AStormWorld()
 {
@@ -104,17 +104,6 @@ void AStormWorld::OnConstruction(const FTransform& Transform)
 void AStormWorld::BeginPlay()
 {
 	Super::BeginPlay();
-	if (StormPhone::On())
-	{
-		// One sun with one short shadow, and plain haze. The second light only softened what the sky light already fills.
-		Sun->SetDynamicShadowDistanceMovableLight(4500.f);
-		Sun->SetDynamicShadowCascades(1);
-		Sun->ContactShadowLength = 0.f;
-		Sun->MarkRenderStateDirty();
-		Fog->SetVolumetricFog(false);
-		TInlineComponentArray<UDirectionalLightComponent*> Suns(this);
-		for (UDirectionalLightComponent* L : Suns) if (L != Sun) L->SetVisibility(false);
-	}
 	Build();
 }
 
@@ -163,6 +152,20 @@ void AStormWorld::Clear()
 void AStormWorld::Build()
 {
 	Clear();
+	if (GetWorld() && GetWorld()->IsGameWorld())
+	{
+		// The light picture has one sun with one short shadow, and plain haze. The second light only softened what the sky light already fills.
+		const bool bLight = StormPhone::Light();
+		const AStormWorld* As = GetDefault<AStormWorld>(GetClass());
+		Sun->SetDynamicShadowDistanceMovableLight(bLight ? 4500.f : As->Sun->DynamicShadowDistanceMovableLight);
+		Sun->SetDynamicShadowCascades(bLight ? 1 : As->Sun->DynamicShadowCascades);
+		Sun->ContactShadowLength = bLight ? 0.f : As->Sun->ContactShadowLength;
+		Sun->SetCastShadows(true);
+		Sun->MarkRenderStateDirty();
+		Fog->SetVolumetricFog(!bLight);
+		TInlineComponentArray<UDirectionalLightComponent*> Suns(this);
+		for (UDirectionalLightComponent* L : Suns) if (L != Sun) L->SetVisibility(!bLight);
+	}
 	Rng.Initialize(Job().Seed);
 	Sun->SetRelativeRotation(FRotator(Job().Mood.SunPitch, Job().Mood.SunYaw, 0.f));
 	const bool bFree = IsFree();
@@ -518,7 +521,7 @@ void AStormWorld::Put(EGroup G, float S, float Lat, float Z, FVector Size, float
 void AStormWorld::AddLight(float S, float Lat, float Z, FLinearColor C, float Intensity, float Radius)
 {
 	// By day the sun outshines them, and every light costs a phone dearly.
-	if (StormPhone::On() && !IsFree()) return;
+	if (StormPhone::Light() && !IsFree()) return;
 	FVector P, T, R;
 	Sample(S, P, T, R);
 	UPointLightComponent* L = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
@@ -533,7 +536,7 @@ void AStormWorld::AddLight(float S, float Lat, float Z, FLinearColor C, float In
 	L->SetLightColor(C);
 	L->SetAttenuationRadius(Radius);
 	// The city has far more lamps than can be seen at once.
-	if (IsFree()) { L->MaxDrawDistance = StormPhone::On() ? 3200.f : 11000.f; L->MaxDistanceFadeRange = StormPhone::On() ? 900.f : 2500.f; }
+	if (IsFree()) { L->MaxDrawDistance = StormPhone::Light() ? 3200.f : 11000.f; L->MaxDistanceFadeRange = StormPhone::Light() ? 900.f : 2500.f; }
 	L->RegisterComponent();
 	if (IsFree() && !IsAwake(S)) L->SetIntensity(Intensity *= 0.18f);
 	if (IsFree()) Lamps.Emplace(L, Intensity);
@@ -668,8 +671,8 @@ void AStormWorld::PlaceTruck(int32 i, const FVector& Fwd, TArray<FTransform>* X,
 void AStormWorld::FinishTrucks(const TArray<FTransform>* X, const TArray<FTransform>* W, bool bStill)
 {
 	static const EGroup Shells[] = { Truck0, Truck1, Car0, Car1 }, Rolling[] = { TruckWheel, CarWheel };
-	for (int32 k = 0; k < 4; ++k) if (X[k].Num()) Groups[Shells[k]]->BatchUpdateInstancesTransforms(0, X[k], true, true, bStill);
-	for (int32 k = 0; k < 2; ++k) if (W[k].Num()) Groups[Rolling[k]]->BatchUpdateInstancesTransforms(0, W[k], true, true, bStill);
+	for (int32 k = 0; k < 4; ++k) if (X[k].Num()) Groups[Shells[k]]->BatchUpdateInstancesTransforms(0, X[k], true, false, bStill);
+	for (int32 k = 0; k < 2; ++k) if (W[k].Num()) Groups[Rolling[k]]->BatchUpdateInstancesTransforms(0, W[k], true, false, bStill);
 }
 
 void AStormWorld::Building(float S, float Side, float Lat, float Width, float Height, float Base, float Deep)
@@ -1285,6 +1288,9 @@ void AStormWorld::Flush()
 		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, bModel ? *FString::Printf(TEXT("/Game/StormRun/Meshes/%s.%s"), L.Mesh, L.Mesh) : L.Mesh);
 		if (!Mesh) { UE_LOG(LogTemp, Error, TEXT("STORM missing model %s"), L.Mesh); continue; }
 		C->SetStaticMesh(Mesh);
+		// One model for a whole kind of thing. Letting every window pick its own doubles the number of drawing calls, and those cost more than the triangles.
+		C->bUseGpuLodSelection = false;
+		C->SetForcedLodModel(StormPhone::Light() && Mesh->GetNumLODs() > 1 ? 2 : 1);
 		if (bModel)
 		{
 			const TArray<FStaticMaterial>& Slots = Mesh->GetStaticMaterials();
@@ -1318,7 +1324,7 @@ void AStormWorld::Flush()
 		C->SetCollisionProfileName(L.bSolid ? TEXT("BlockAll") : TEXT("NoCollision"));
 		if (g == Guard) C->SetVisibility(false);
 		float Cull = L.Cull;
-		if (StormPhone::On())
+		if (StormPhone::Light())
 		{
 			// Street things end where the haze hides them; walls, ground and landmarks stay to the horizon.
 			const bool bStays = (g >= Wall0 && g <= Wall3) || g == Far0 || g == Far1 || g == Ground || g == Water || g == Guard || g == Beacon || g == Lens || g == Lamp || g == DamTower || g == Arch || g == Ship || g == Ramp || (g >= Person0 && g <= PersonEli) || g == Spark || g == Chip || g == Puff || g == Dust;
@@ -1354,6 +1360,33 @@ void AStormWorld::Flush()
 }
 
 // ---------------------------------------------------------------- per-frame
+
+void AStormWorld::CountTriangles(const FVector& Eye, const FVector& Way) const
+{
+	struct FRow { double Tris; int32 Seen, All, Lods, Each; FString Name; bool bShadow; };
+	TArray<FRow> Rows;
+	for (const TObjectPtr<UInstancedStaticMeshComponent>& C : Groups)
+	{
+		if (!C || !C->GetStaticMesh() || !C->IsVisible()) continue;
+		FRow R{ 0., 0, C->GetInstanceCount(), C->GetStaticMesh()->GetNumLODs(), C->GetStaticMesh()->GetNumTriangles(0), C->GetStaticMesh()->GetName(), (bool)C->CastShadow };
+		for (int32 i = 0; i < R.All; ++i)
+		{
+			FTransform T;
+			C->GetInstanceTransform(i, T, true);
+			const FVector To = T.GetLocation() - Eye;
+			const double Far = To.Size();
+			if (T.GetScale3D().X < 0.01 || (C->InstanceEndCullDistance > 0 && Far > C->InstanceEndCullDistance) || (Far > 600. && (To / Far | Way) < 0.6)) continue;
+			++R.Seen;
+		}
+		R.Tris = double(R.Seen) * R.Each;
+		Rows.Add(R);
+	}
+	Rows.Sort([](const FRow& A, const FRow& B) { return A.Tris > B.Tris; });
+	double Sum = 0.;
+	for (const FRow& R : Rows) Sum += R.Tris;
+	UE_LOG(LogTemp, Display, TEXT("STORM triangles %.0f k in view before finer models give way to coarser ones"), Sum / 1000.);
+	for (int32 i = 0; i < FMath::Min(Rows.Num(), 32); ++i) UE_LOG(LogTemp, Display, TEXT("STORM triangles %8.1f k  %-16s %6d each, %5d of %5d, %d lods%s"), Rows[i].Tris / 1000., *Rows[i].Name, Rows[i].Each, Rows[i].Seen, Rows[i].All, Rows[i].Lods, Rows[i].bShadow ? TEXT(", shadow") : TEXT(""));
+}
 
 void AStormWorld::BuildCrowd()
 {
@@ -1443,7 +1476,7 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 {
 	STORM_COST("UpdateCrowd");
 	if (!Groups.Num() || !Walkers.Num()) return;
-	const bool bPhone = StormPhone::On();
+	const bool bPhone = StormPhone::Light();
 	const float Far = bPhone ? 9000.f - 1500.f * StormPhone::Tier() : 17500.f, FreeFar = bPhone ? 8000.f - 1500.f * StormPhone::Tier() : 15500.f;
 	const float Share = 1.f - 0.3f * (bPhone ? StormPhone::Tier() : 0);
 	constexpr float Behind = 2200.f, Thigh = 41.f, Shin = 38.f, HipZ = 88.f;
@@ -1676,8 +1709,9 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 		// Whoever has gone leaves at once.
 		for (int32 i = 0; i < Whose[k].Num(); ++i) if (Whose[k][i] != INDEX_NONE && SeenOn[k][i] != CrowdFrame) { Whose[k][i] = INDEX_NONE; Stands[k][i] = Nowhere; bSend[k] = true; }
 		if (!bSend[k]) continue;
-		C->BatchUpdateInstancesTransforms(0, Stands[k], true, true, true);
-		C->SetCustomData(0, Stands[k].Num() - 1, Poses[k], true);
+		// Only the numbers travel. Marking the render state as well would build everything about the figures anew every frame.
+		C->BatchUpdateInstancesTransforms(0, Stands[k], true, false, true);
+		C->SetCustomData(0, Stands[k].Num() - 1, Poses[k], false);
 	}
 }
 
@@ -1699,7 +1733,7 @@ void AStormWorld::UpdateDust(float Dt, const FVector& Cam, float Storm)
 		const bool bShow = Storm * Specks.Num() > i && FVector::DistSquared(D, Cam) > FMath::Square(350.f);
 		X.Add(FTransform(Q, D, bShow ? FVector(.7f, .018f, .018f) : FVector(0.0001f)));
 	}
-	Groups[Dust]->BatchUpdateInstancesTransforms(0, X, true, true, true);
+	Groups[Dust]->BatchUpdateInstancesTransforms(0, X, true, false, true);
 }
 
 float AStormWorld::WeatherAt(float S, EWeather W) const
@@ -2092,7 +2126,7 @@ void AStormWorld::UpdateBeacon(float Dt)
 void AStormWorld::Load(int32 InDelivery)
 {
 	const int32 Want = FMath::Clamp(InDelivery, 0, FDelivery::Free);
-	const bool bStanding = bBuilt && bFresh && Want == Delivery;
+	const bool bChanged = StormPhone::Settle(), bStanding = bBuilt && bFresh && Want == Delivery && !bChanged;
 	Delivery = Want;
 	if (!bStanding) Build();
 	bFresh = false;

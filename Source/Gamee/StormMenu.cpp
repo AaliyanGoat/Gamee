@@ -29,7 +29,7 @@ namespace
 
 void AStormGameMode::SetDrawScale()
 {
-	if (StormPhone::On()) return;
+	if (StormPhone::Light() || StormPhone::Auto()) return;
 	static const float Part[] = { 60.f, 67.f, 75.f, 80.f };
 	const UGameUserSettings* U = UGameUserSettings::GetGameUserSettings();
 	const int32 Q = U ? U->GetOverallScalabilityLevel() : 3;
@@ -70,7 +70,10 @@ TArray<FString> AStormGameMode::MenuLines() const
 	{
 		UGameUserSettings* U = UGameUserSettings::GetGameUserSettings();
 		const int32 Q = U ? U->GetOverallScalabilityLevel() : -1;
-		TArray<FString> L = { FString::Printf(TEXT("SOUND     %d"), Save->Volume), StormPhone::On() ? FString(TEXT("GRAPHICS     AUTO")) : FString::Printf(TEXT("GRAPHICS     %s"), Q >= 0 && Q < 5 ? Qualities[Q] : TEXT("CUSTOM")),
+		TArray<FString> L = { FString::Printf(TEXT("SOUND     %d"), Save->Volume), StormPhone::On() ? FString(TEXT("GRAPHICS     AUTO")) :
+			StormPhone::Auto() && !bMenuTest ? FString::Printf(TEXT("GRAPHICS     AUTO, %s"), StormPhone::Light() ? TEXT("LIGHT") : Qualities[StormPhone::Level()]) :
+			StormPhone::Choice() > 0 ? FString(StormPhone::Light() ? TEXT("GRAPHICS     LIGHT") : TEXT("GRAPHICS     LIGHT, FROM THE NEXT RIDE")) :
+			StormPhone::Light() ? FString::Printf(TEXT("GRAPHICS     %s, FROM THE NEXT RIDE"), Q >= 0 && Q < 5 ? Qualities[Q] : TEXT("EPIC")) : FString::Printf(TEXT("GRAPHICS     %s"), Q >= 0 && Q < 5 ? Qualities[Q] : TEXT("CUSTOM")),
 			FString::Printf(TEXT("SCREEN     %s"), U && U->GetFullscreenMode() == EWindowMode::Windowed ? TEXT("WINDOW") : TEXT("FULL")),
 			FString::Printf(TEXT("BEST RIDE GHOST     %s"), Save->bGhost ? TEXT("ON") : TEXT("OFF")), FString::Printf(TEXT("MUSIC     %d"), Save->Music) };
 		// Only from the title: a ride should never be one key away from being thrown out.
@@ -163,10 +166,17 @@ void AStormGameMode::ChangeSetting(int32 Line, int32 By)
 	}
 	else if (Line == 1 && U)
 	{
-		const int32 Now = U->GetOverallScalabilityLevel();
-		U->SetOverallScalabilityLevel(Now < 0 ? 3 : FMath::Clamp(Now + By, 0, 3));
-		U->ApplyNonResolutionSettings();
-		SetDrawScale();
+		// In order: whatever suits the machine, the light picture, then the four full ones.
+		const int32 Level = U->GetOverallScalabilityLevel(), Now = bMenuTest ? Level : StormPhone::Choice() < 0 ? -2 : StormPhone::Choice() > 0 ? -1 : Level < 0 ? 3 : Level;
+		const int32 Next = FMath::Clamp(Now + By, bMenuTest ? 0 : -2, 3);
+		if (Next == Now) return;
+		StormPhone::Choose(Next == -2 ? -1 : Next == -1 ? 1 : 0);
+		if (Next >= 0)
+		{
+			U->SetOverallScalabilityLevel(Next);
+			// A city built for the light picture keeps it until the next one is built.
+			if (!StormPhone::Light()) { U->ApplyNonResolutionSettings(); SetDrawScale(); }
+		}
 	}
 	else if (Line == 2 && U && !GIsEditor)
 	{

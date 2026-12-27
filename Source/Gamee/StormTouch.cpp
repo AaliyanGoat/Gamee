@@ -6,7 +6,11 @@
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Misc/ConfigCacheIni.h"
+#include "RHIStats.h"
 #include "Engine/World.h"
+#include "GameFramework/GameUserSettings.h"
 #include "GameFramework/PlayerController.h"
 #include "GlobalRenderResources.h"
 #include "HAL/IConsoleManager.h"
@@ -26,7 +30,7 @@ namespace
 {
 	int32 PhoneTier = 0;
 	float PhoneScale = 70.f;
-	constexpr float LeastScale = 50.f, MostScale = 85.f;
+	float LeastScale = 50.f, MostScale = 85.f;
 
 	void SetVar(const TCHAR* Name, float V)
 	{
@@ -44,37 +48,193 @@ bool StormPhone::On()
 #endif
 }
 
+// ---------------------------------------------------------------- which picture this machine gets
+
+namespace
+{
+	/** What the machine has shown it can hold: 0 the light picture, 1 to 3 the full one, and the most worth trying. */
+	int32 AutoLevel = 3, AutoCap = 3;
+	bool bLightNow = false, bSettled = false;
+	const TCHAR* Ini = TEXT("StormRun");
+	/** Drawing size of each full picture; Unreal's own smoothing fills in the rest. */
+	constexpr float FullScale[] = { 60.f, 67.f, 75.f, 80.f };
+
+	bool Has(const TCHAR* Flag) { return FParse::Param(FCommandLine::Get(), Flag); }
+	/** Test rides neither read nor change what the player's own machine has learned. */
+	bool IsTest() { static const bool b = Has(TEXT("StormAuto")) || Has(TEXT("StormMenu")) || Has(TEXT("StormTouchTest")); return b; }
+
+	/** Tests can hold the picture at one size with no limit on the speed, to see what it costs. */
+	float FixedScale()
+	{
+		static const float Fixed = [] { float V = 0.f; FParse::Value(FCommandLine::Get(), TEXT("StormFixed="), V); return V; }();
+		return Fixed;
+	}
+
+	void Remember()
+	{
+		if (IsTest()) return;
+		GConfig->SetInt(Ini, TEXT("AutoLevel"), AutoLevel, GGameUserSettingsIni);
+		GConfig->SetInt(Ini, TEXT("AutoCap"), AutoCap, GGameUserSettingsIni);
+		GConfig->SetString(Ini, TEXT("Chip"), *GRHIAdapterName, GGameUserSettingsIni);
+		GConfig->Flush(false, GGameUserSettingsIni);
+	}
+
+	/** First guess from the graphics chip, unless this one has been measured before. */
+	void Recall()
+	{
+		FTextureMemoryStats Mem;
+		RHIGetTextureMemoryStats(Mem);
+		// A chip that borrows the computer's own memory has a fraction of a real card's speed.
+		const double Own = Mem.DedicatedVideoMemory / (1024. * 1024. * 1024.);
+		const bool bWeak = GRHIDeviceIsIntegrated || (Mem.DedicatedVideoMemory >= 0 && Own < 2.5) || Has(TEXT("StormWeak"));
+		AutoLevel = bWeak ? 0 : 3;
+		FString Chip;
+		if (!IsTest() && GConfig->GetString(Ini, TEXT("Chip"), Chip, GGameUserSettingsIni) && Chip == GRHIAdapterName)
+		{
+			GConfig->GetInt(Ini, TEXT("AutoLevel"), AutoLevel, GGameUserSettingsIni);
+			GConfig->GetInt(Ini, TEXT("AutoCap"), AutoCap, GGameUserSettingsIni);
+			AutoLevel = FMath::Clamp(AutoLevel, 0, 3);
+			// Something else may have been busy last time, so each start may try one step more, if there is speed to spare.
+			AutoCap = FMath::Clamp(FMath::Max(AutoCap, AutoLevel + 1), 0, 3);
+		}
+		UE_LOG(LogTemp, Display, TEXT("STORM graphics chip %s, %.1f GB of its own, starts at level %d"), *GRHIAdapterName, Own, AutoLevel);
+	}
+
+	bool WantsLight()
+	{
+		if (StormPhone::On() || Has(TEXT("StormLight"))) return true;
+		if (Has(TEXT("StormFull")) || GIsEditor) return false;
+		const int32 Picked = StormPhone::Choice();
+		return Picked < 0 ? AutoLevel == 0 : Picked > 0;
+	}
+
+	TArray<const TCHAR*> Changed;
+	void SetLight(const TCHAR* Name, float V) { SetVar(Name, V); Changed.AddUnique(Name); }
+
+	void SetLevel(int32 Which)
+	{
+		Scalability::FQualityLevels Q;
+		Q.SetFromSingleQualityLevel(Which);
+		Scalability::SetQualityLevels(Q);
+	}
+}
+
+int32 StormPhone::Choice()
+{
+	int32 V = -1;
+	if (!IsTest()) GConfig->GetInt(Ini, TEXT("Picture"), V, GGameUserSettingsIni);
+	return V;
+}
+
+void StormPhone::Choose(int32 Which)
+{
+	if (IsTest()) return;
+	GConfig->SetInt(Ini, TEXT("Picture"), Which, GGameUserSettingsIni);
+	// Asking for the automatic picture again also asks it to look again.
+	if (Which < 0) { AutoCap = 3; Remember(); }
+	GConfig->Flush(false, GGameUserSettingsIni);
+	if (Which < 0 && !bLightNow && AutoLevel > 0) { SetLevel(AutoLevel); PhoneScale = FullScale[AutoLevel]; SetVar(TEXT("r.ScreenPercentage"), PhoneScale); }
+}
+
+bool StormPhone::Auto() { return !Has(TEXT("StormFull")) && !GIsEditor && (On() || Choice() < 0); }
+int32 StormPhone::Level() { return bLightNow ? 0 : FMath::Max(AutoLevel, 1); }
+
+bool StormPhone::Light()
+{
+	if (!bSettled) { bSettled = true; Recall(); bLightNow = WantsLight(); }
+	return bLightNow;
+}
+
+bool StormPhone::Settle()
+{
+	const bool bWas = Light(), bNow = WantsLight();
+	if (bWas == bNow) return false;
+	bLightNow = bNow;
+	UE_LOG(LogTemp, Display, TEXT("STORM changes over to the %s picture"), bNow ? TEXT("light") : TEXT("full"));
+	Start();
+	return true;
+}
+
 int32 StormPhone::Tier() { return PhoneTier; }
 float StormPhone::DrawScale() { return PhoneScale; }
 
 void StormPhone::Start()
 {
-	if (!On()) return;
+	if (!Light())
+	{
+		// Everything the light picture had set goes back to what it was.
+		for (const TCHAR* Name : Changed) if (IConsoleVariable* C = IConsoleManager::Get().FindConsoleVariable(Name)) C->Unset(ECVF_SetByCode);
+		const bool bCameBack = Changed.Num() > 0;
+		Changed.Reset();
+		PhoneTier = 0;
+		if (Auto())
+		{
+			AutoLevel = FMath::Max(AutoLevel, 1);
+			SetLevel(AutoLevel);
+			PhoneScale = FullScale[AutoLevel];
+			SetVar(TEXT("r.ScreenPercentage"), PhoneScale);
+		}
+		else
+		{
+			if (UGameUserSettings* U = UGameUserSettings::GetGameUserSettings(); U && bCameBack) U->ApplyNonResolutionSettings();
+			AStormGameMode::SetDrawScale();
+		}
+		return;
+	}
+	if (!On()) { PhoneScale = 65.f; MostScale = 100.f; }
+	if (FixedScale() > 0.f) PhoneScale = FixedScale();
 	// Unreal has a word to say about the sky in test builds. The clouds cover it.
-	GAreScreenMessagesEnabled = false;
-	Scalability::FQualityLevels Q;
-	Q.SetFromSingleQualityLevel(1);
-	Scalability::SetQualityLevels(Q);
-	const TPair<const TCHAR*, float> Light[] = {
-		{ TEXT("t.MaxFPS"), 60.f }, { TEXT("r.ScreenPercentage"), PhoneScale }, { TEXT("r.VolumetricFog"), 0.f }, { TEXT("r.MotionBlurQuality"), 0.f }, { TEXT("r.DepthOfFieldQuality"), 0.f },
+	if (On()) GAreScreenMessagesEnabled = false;
+	SetLevel(1);
+	const TPair<const TCHAR*, float> Plain[] = {
+		{ TEXT("t.MaxFPS"), FixedScale() > 0.f ? 0.f : 60.f }, { TEXT("r.ScreenPercentage"), PhoneScale }, { TEXT("r.VolumetricFog"), 0.f }, { TEXT("r.MotionBlurQuality"), 0.f }, { TEXT("r.DepthOfFieldQuality"), 0.f },
 		{ TEXT("r.LensFlareQuality"), 0.f }, { TEXT("r.BloomQuality"), 2.f }, { TEXT("r.AmbientOcclusionLevels"), 0.f }, { TEXT("r.ContactShadows"), 0.f }, { TEXT("r.DistanceFieldAO"), 0.f },
 		{ TEXT("r.ViewDistanceScale"), 1.f }, { TEXT("r.Shadow.CSM.MaxCascades"), 1.f }, { TEXT("r.Shadow.CSM.MaxMobileCascades"), 1.f }, { TEXT("r.Shadow.MaxCSMResolution"), 1024.f }, { TEXT("r.Shadow.RadiusThreshold"), 0.06f },
 		{ TEXT("r.MaxAnisotropy"), 2.f }, { TEXT("r.SkyAtmosphere.FastSkyLUT"), 1.f }, { TEXT("r.Streaming.PoolSize"), 600.f } };
-	for (const auto& X : Light) SetVar(X.Key, X.Value);
+	for (const auto& X : Plain) SetLight(X.Key, X.Value);
+	if (On()) return;
+	// The plain smoother does the same job as the clever one here for a third of the price. Wind in the washing need not be followed dot by dot.
+	const TPair<const TCHAR*, float> Laptop[] = { { TEXT("r.AntiAliasingMethod"), 2.f }, { TEXT("r.TemporalAA.Upsampling"), 1.f }, { TEXT("r.Velocity.EnableVertexDeformation"), 0.f }, { TEXT("r.SubsurfaceScattering"), 0.f }, { TEXT("r.SSR.Quality"), 0.f }, { TEXT("r.SSGI.Quality"), 0.f } };
+	for (const auto& X : Laptop) SetLight(X.Key, X.Value);
+}
+
+void StormPhone::Closeup(bool bNow)
+{
+	static bool bWas = false;
+	if (On() || !Light()) { bWas = false; return; }
+	if (bNow == bWas) return;
+	bWas = bNow;
+	SetLight(TEXT("r.SubsurfaceScattering"), bNow ? 1.f : 0.f);
 }
 
 void StormPhone::Pace(float RealDt)
 {
-	if (!On()) return;
-	static float Clock = 0.f, Sum = 0.f, SumGpu = 0.f, SumCpu = 0.f, Rest = 0.f, Slow = 0.f;
+	const bool bLight = Light();
+	if (!bLight && !Auto()) return;
+	// A sharp laptop screen has more dots than such a chip can fill. The last step to the glass is a plain stretch.
+	// On the lowest rung the smoothing works on a smaller picture too.
+	static int32 Tall = 0, Rung = 0;
+	if (const int32 Now = bLight && !On() && GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport ? GEngine->GameViewport->Viewport->GetSizeXY().Y : 0; Now != Tall || (Now && Rung != PhoneTier))
+	{
+		Tall = Now;
+		Rung = PhoneTier;
+		const float Glass = (Tall > 1200 ? 108000.f / Tall : 100.f) * (Rung > 1 ? 0.8f : 1.f);
+		SetVar(TEXT("r.SecondaryScreenPercentage.GameViewport"), Tall && Glass < 99.f ? Glass : 0.f);
+	}
+	if (FixedScale() > 0.f) return;
+	static float Clock = 0.f, Sum = 0.f, SumGpu = 0.f, SumCpu = 0.f, Rest = 0.f, Slow = 0.f, Spare = 0.f, Quiet = 0.f;
 	static int32 Count = 0;
-	// The hiccup of a city being built says nothing about the picture.
-	if (RealDt > 0.12f) return;
+	// The hiccup of a city being built says nothing about the picture, nor do the moments after it.
+	if (RealDt > 0.12f) { if (RealDt > 0.6f) Quiet = 4.f; return; }
+	// Windows slows a game that has another window in front of it. That is no fault of the machine.
+	if (!IsTest() && !FApp::HasFocus()) { Quiet = 3.f; Slow = Spare = 0.f; }
+	if ((Quiet -= RealDt) > 0.f) return;
 	const float Ms = RealDt * 1000.f;
 	float Gpu = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
-	// Tests on a fast PC can pretend to have a slow phone.
+	// Tests on a fast PC can pretend to have a slow chip: this many milliseconds for the light picture at 70, and more for the full ones.
 	static const float Pretend = [] { float V = 0.f; FParse::Value(FCommandLine::Get(), TEXT("StormSlowGpu="), V); return V; }();
-	if (Pretend > 0.f) Gpu = Pretend * FMath::Square(PhoneScale / 70.f) * (1.f - 0.2f * PhoneTier);
+	static const float Dearer[] = { 1.f, 1.4f, 1.8f, 2.2f };
+	if (Pretend > 0.f) Gpu = Pretend * FMath::Square(PhoneScale / 70.f) * (1.f - 0.2f * PhoneTier) * Dearer[bLight ? 0 : AutoLevel];
 	Clock += RealDt; Sum += Ms; SumGpu += Gpu; ++Count;
 	SumCpu += FPlatformTime::ToMilliseconds(FMath::Max(GGameThreadTime, GRenderThreadTime));
 	Rest = FMath::Max(0.f, Rest - RealDt);
@@ -82,17 +242,36 @@ void StormPhone::Pace(float RealDt)
 	const float Took = FMath::Max(Sum, Pretend > 0.f ? SumGpu : 0.f) / Count, Drew = SumGpu / Count, Thought = SumCpu / Count, Was = PhoneScale;
 	Clock = Sum = SumGpu = SumCpu = 0.f; Count = 0;
 
+	const float Least = bLight ? LeastScale : 60.f, Most = bLight ? MostScale : FullScale[AutoLevel];
 	const bool bLate = Took > 17.6f, bPixels = Drew < 0.5f || Drew > 14.f;
-	if (bLate && bPixels && PhoneScale > LeastScale) { PhoneScale = FMath::Max(LeastScale, PhoneScale - (Took > 22.f ? 10.f : 5.f)); Rest = 6.f; Slow = 0.f; }
-	else if (bLate && (Thought > 14.f || PhoneScale <= LeastScale)) Slow += 0.5f;
+	if (bLate && bPixels && PhoneScale > Least) { PhoneScale = FMath::Max(Least, PhoneScale - (Took > 22.f ? 10.f : 5.f)); Rest = 6.f; Slow = Spare = 0.f; }
+	else if (bLate && (Thought > 14.f || (bPixels && PhoneScale <= Least))) { Slow += 0.5f; Spare = 0.f; }
 	else
 	{
 		Slow = FMath::Max(0.f, Slow - 0.25f);
 		// Sharper again only with plenty in hand, so it does not go up and down all the time.
-		if (Drew > 0.5f && Drew < 10.5f && Rest <= 0.f && PhoneScale < MostScale) { PhoneScale += 5.f; Rest = 4.f; }
+		if (Drew > 0.5f && Drew < 10.5f && Rest <= 0.f && PhoneScale < Most) { PhoneScale = FMath::Min(Most, PhoneScale + 5.f); Rest = 4.f; }
+		Spare = PhoneScale >= Most && PhoneTier == 0 && Drew > 0.5f && Drew < (bLight ? 6.5f : 11.5f) && Thought < (bLight ? 9.f : 12.5f) ? Spare + 0.5f : 0.f;
 	}
-	if (Slow >= 2.f && PhoneTier < 2) { ++PhoneTier; Slow = 0.f; UE_LOG(LogTemp, Display, TEXT("STORM phone tier %d, frame %.1f ms, gpu %.1f, cpu %.1f"), PhoneTier, Took, Drew, Thought); }
-	if (PhoneScale != Was) { SetVar(TEXT("r.ScreenPercentage"), PhoneScale); UE_LOG(LogTemp, Display, TEXT("STORM phone draws %.0f%%, frame %.1f ms, gpu %.1f"), PhoneScale, Took, Drew); }
+	if (bLight && Slow >= 2.f && PhoneTier < 2) { ++PhoneTier; Slow = 0.f; UE_LOG(LogTemp, Display, TEXT("STORM light tier %d, frame %.1f ms, gpu %.1f, cpu %.1f"), PhoneTier, Took, Drew, Thought); }
+	else if (!bLight && Slow >= 5.f && AutoLevel > 0)
+	{
+		// Too much for this machine. Down one, and not up to it again before the next start. The light picture waits for the next city.
+		AutoCap = --AutoLevel;
+		Slow = 0.f;
+		if (AutoLevel > 0) { SetLevel(AutoLevel); PhoneScale = FullScale[AutoLevel]; }
+		Remember();
+		UE_LOG(LogTemp, Display, TEXT("STORM graphics down to level %d, frame %.1f ms, gpu %.1f, cpu %.1f"), AutoLevel, Took, Drew, Thought);
+	}
+	else if (!On() && Auto() && Spare >= 20.f && AutoLevel < AutoCap)
+	{
+		++AutoLevel;
+		Spare = 0.f;
+		if (!bLight) { SetLevel(AutoLevel); PhoneScale = FullScale[AutoLevel]; }
+		Remember();
+		UE_LOG(LogTemp, Display, TEXT("STORM graphics up to level %d, gpu %.1f"), AutoLevel, Drew);
+	}
+	if (PhoneScale != Was) { SetVar(TEXT("r.ScreenPercentage"), PhoneScale); UE_LOG(LogTemp, Display, TEXT("STORM %s draws %.0f%%, frame %.1f ms, gpu %.1f"), bLight ? TEXT("light") : TEXT("full"), PhoneScale, Took, Drew); }
 }
 
 FString StormPhone::Words(const FString& Say)

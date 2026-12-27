@@ -56,6 +56,10 @@ A third-person motorcycle delivery game made in Unreal Engine 5.8. Carry fragile
 | Left and Right, or 1 and 2 | In a story scene: choose what to say |
 | P or Esc | Pause |
 
+### Graphics for every computer
+
+The game picks its own graphics. Computers with a real graphics card start with the full picture, and laptops without one start with a lighter one that aims for 60 frames a second. It then watches how the ride runs, draws less or more to suit, and remembers the result. You can choose a level yourself under **Settings > Graphics**; `AUTO` hands the choice back.
+
 ### Phones (in progress)
 
 There is no Android download yet. The game has touch controls and lighter graphics for phones, tried so far only on a PC: drag on the left to steer, use the buttons on the right, and tap through menus and scenes. It lowers its own detail to aim for 60 frames a second. Start the game with `-StormPhone` to try it with a mouse. `Tools/build_android.ps1` is meant to build it, and needs Unreal's Android component, but has not been run to the end yet.
