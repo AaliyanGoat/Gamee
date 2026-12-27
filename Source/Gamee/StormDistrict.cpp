@@ -1,6 +1,7 @@
 // Free ride: a district of real streets instead of one road. The streets are laid end to end in the same distance S the
 // deliveries use, with wide gaps between them, so scenery, traffic and people work the same way on both.
 #include "StormWorld.h"
+#include "StormPhone.h"
 #include "Components/BoxComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
@@ -767,11 +768,11 @@ void AStormWorld::BuildFreeCrowd()
 		}
 	}
 	const FTransform Nowhere(FQuat::Identity, FVector(0, 0, -100000.f), FVector(0.001f));
-	for (int32 G = Person0; G <= PersonEli; ++G) Pending[G].Init(Nowhere, G >= PersonNell ? 1 : CrowdPool / 6);
+	for (int32 G = Person0; G <= PersonEli; ++G) Pending[G].Init(Nowhere, G >= PersonNell ? 1 : Pool() / 6);
 	for (int32 k = 0; k < 6; ++k)
 	{
 		Bodies[k].Reset();
-		for (int32 i = CrowdPool / 6 - 1; i >= 0; --i) Bodies[k].Add(i * 6 + k);
+		for (int32 i = Pool() / 6 - 1; i >= 0; --i) Bodies[k].Add(i * 6 + k);
 	}
 }
 

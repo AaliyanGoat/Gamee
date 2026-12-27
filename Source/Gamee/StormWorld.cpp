@@ -1,4 +1,5 @@
 #include "StormWorld.h"
+#include "StormPhone.h"
 #include "SidecarBike.h"
 #if WITH_EDITOR
 #include "AssetCompilingManager.h"
@@ -19,6 +20,8 @@
 #include "Engine/World.h"
 
 static const FName GenTag(TEXT("Generated"));
+
+int32 AStormWorld::Pool() { return StormPhone::On() ? 120 : 540; }
 
 AStormWorld::AStormWorld()
 {
@@ -101,6 +104,17 @@ void AStormWorld::OnConstruction(const FTransform& Transform)
 void AStormWorld::BeginPlay()
 {
 	Super::BeginPlay();
+	if (StormPhone::On())
+	{
+		// One sun with one short shadow, and plain haze. The second light only softened what the sky light already fills.
+		Sun->SetDynamicShadowDistanceMovableLight(4500.f);
+		Sun->SetDynamicShadowCascades(1);
+		Sun->ContactShadowLength = 0.f;
+		Sun->MarkRenderStateDirty();
+		Fog->SetVolumetricFog(false);
+		TInlineComponentArray<UDirectionalLightComponent*> Suns(this);
+		for (UDirectionalLightComponent* L : Suns) if (L != Sun) L->SetVisibility(false);
+	}
 	Build();
 }
 
@@ -452,7 +466,8 @@ UMaterialInterface* AStormWorld::PersonMaterial(FName Slot, float ShoulderY, boo
 {
 	const FString Name = Slot.ToString();
 	UMaterialInstanceDynamic* M;
-	if (bClose && (Name.StartsWith(TEXT("Photo_Hair")) || Name.StartsWith(TEXT("Photo_Strand"))))
+	const bool bFine = bClose && !StormPhone::On();
+	if (bFine && (Name.StartsWith(TEXT("Photo_Hair")) || Name.StartsWith(TEXT("Photo_Strand"))))
 	{
 		// Lit strand by strand. The far crowd keeps the plain picture.
 		M = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/StormRun/Materials/M_Hair.M_Hair")), this);
@@ -475,8 +490,8 @@ UMaterialInterface* AStormWorld::PersonMaterial(FName Slot, float ShoulderY, boo
 	else if (Name.StartsWith(TEXT("Skin_")))
 	{
 		// Light only soaks into skin that is close enough to see it.
-		M = Textured(this, bClose ? TEXT("/Game/StormRun/Materials/M_Skin.M_Skin") : TEXT("/Game/StormRun/Materials/M_Person.M_Person"), *Name, FLinearColor::White, 1.f, 1.f, 0.f, 0.f, 0.f);
-		if (!bClose) { M->SetScalarParameterValue(TEXT("IsSkin"), 1.f); M->SetScalarParameterValue(TEXT("Fine"), 0.f); }
+		M = Textured(this, bFine ? TEXT("/Game/StormRun/Materials/M_Skin.M_Skin") : TEXT("/Game/StormRun/Materials/M_Person.M_Person"), *Name, FLinearColor::White, 1.f, 1.f, 0.f, 0.f, 0.f);
+		if (!bFine) { M->SetScalarParameterValue(TEXT("IsSkin"), 1.f); M->SetScalarParameterValue(TEXT("Fine"), 0.f); }
 	}
 	else if (Name == TEXT("Outfit")) M = Textured(this, TEXT("/Game/StormRun/Materials/M_Person.M_Person"), TEXT("Outfit"), FLinearColor::White, 1.f, 1.f, .12f, 0.f, 0.f);
 	else
@@ -502,6 +517,8 @@ void AStormWorld::Put(EGroup G, float S, float Lat, float Z, FVector Size, float
 
 void AStormWorld::AddLight(float S, float Lat, float Z, FLinearColor C, float Intensity, float Radius)
 {
+	// By day the sun outshines them, and every light costs a phone dearly.
+	if (StormPhone::On() && !IsFree()) return;
 	FVector P, T, R;
 	Sample(S, P, T, R);
 	UPointLightComponent* L = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
@@ -516,7 +533,7 @@ void AStormWorld::AddLight(float S, float Lat, float Z, FLinearColor C, float In
 	L->SetLightColor(C);
 	L->SetAttenuationRadius(Radius);
 	// The city has far more lamps than can be seen at once.
-	if (IsFree()) { L->MaxDrawDistance = 11000.f; L->MaxDistanceFadeRange = 2500.f; }
+	if (IsFree()) { L->MaxDrawDistance = StormPhone::On() ? 3200.f : 11000.f; L->MaxDistanceFadeRange = StormPhone::On() ? 900.f : 2500.f; }
 	L->RegisterComponent();
 	if (IsFree() && !IsAwake(S)) L->SetIntensity(Intensity *= 0.18f);
 	if (IsFree()) Lamps.Emplace(L, Intensity);
@@ -1300,7 +1317,15 @@ void AStormWorld::Flush()
 		C->SetCastShadow(L.bShadow);
 		C->SetCollisionProfileName(L.bSolid ? TEXT("BlockAll") : TEXT("NoCollision"));
 		if (g == Guard) C->SetVisibility(false);
-		if (L.Cull > 0.f) C->SetCullDistances(L.Cull * 0.85f, L.Cull);
+		float Cull = L.Cull;
+		if (StormPhone::On())
+		{
+			// Street things end where the haze hides them; walls, ground and landmarks stay to the horizon.
+			const bool bStays = (g >= Wall0 && g <= Wall3) || g == Far0 || g == Far1 || g == Ground || g == Water || g == Guard || g == Beacon || g == Lens || g == Lamp || g == DamTower || g == Arch || g == Ship || g == Ramp || (g >= Person0 && g <= PersonEli) || g == Spark || g == Chip || g == Puff || g == Dust;
+			Cull = Cull > 0.f ? Cull * 0.55f : bStays ? 0.f : 14000.f;
+			if (g == Trash || g == Rubble || g == Junk || g == Flag || g == Balcony || g == Sign || g == Stall || g == TruckWheel || g == CarWheel || g == Far0 || g == Far1) C->SetCastShadow(false);
+		}
+		if (Cull > 0.f) C->SetCullDistances(Cull * 0.85f, Cull);
 		// Thin hollow models make poor distance fields and black out their own sky light.
 		if (g >= Person0 && g <= PersonEli) { C->NumCustomDataFloats = PoseFloats; C->SetBoundsScale(1.3f); }
 		if (g == Lamp || g == Lens) C->NumCustomDataFloats = 1;
@@ -1411,14 +1436,17 @@ void AStormWorld::BuildCrowd()
 	// In order along the route, so neighbours never share a set of body parts.
 	Walkers.Sort([](const FWalker& A, const FWalker& B) { return A.HomeS < B.HomeS; });
 	const FTransform Nowhere(FQuat::Identity, FVector(0, 0, -100000.f), FVector(0.001f));
-	for (int32 G = Person0; G <= PersonEli; ++G) Pending[G].Init(Nowhere, G >= PersonNell ? 1 : CrowdPool / 6);
+	for (int32 G = Person0; G <= PersonEli; ++G) Pending[G].Init(Nowhere, G >= PersonNell ? 1 : Pool() / 6);
 }
 
 void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 {
 	STORM_COST("UpdateCrowd");
 	if (!Groups.Num() || !Walkers.Num()) return;
-	constexpr float Behind = 2200.f, Far = 17500.f, Thigh = 41.f, Shin = 38.f, HipZ = 88.f;
+	const bool bPhone = StormPhone::On();
+	const float Far = bPhone ? 9000.f - 1500.f * StormPhone::Tier() : 17500.f, FreeFar = bPhone ? 8000.f - 1500.f * StormPhone::Tier() : 15500.f;
+	const float Share = 1.f - 0.3f * (bPhone ? StormPhone::Tier() : 0);
+	constexpr float Behind = 2200.f, Thigh = 41.f, Shin = 38.f, HipZ = 88.f;
 	static const FLinearColor Cloth[] = { {.17f,.105f,.065f}, {.075f,.105f,.12f}, {.30f,.22f,.13f}, {.24f,.055f,.035f}, {.10f,.12f,.07f}, {.36f,.29f,.21f}, {.055f,.05f,.055f}, {.33f,.17f,.05f}, {.13f,.19f,.19f}, {.20f,.15f,.12f} };
 	static const FLinearColor Legs[] = { {.06f,.05f,.045f}, {.11f,.085f,.06f}, {.05f,.065f,.085f}, {.17f,.13f,.09f}, {.085f,.09f,.065f} };
 	// Three tones for each of the six heads, in the order the heads are listed.
@@ -1434,7 +1462,7 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 	++CrowdFrame;
 	for (int32 k = 0; k < 22; ++k)
 	{
-		const int32 Many = k < 18 ? CrowdPool / 6 : 1;
+		const int32 Many = k < 18 ? Pool() / 6 : 1;
 		if (Stands[k].Num() != Many)
 		{
 			Stands[k].Init(Nowhere, Many); Whose[k].Init(INDEX_NONE, Many); SeenOn[k].Init(0, Many); Poses[k].SetNumZeroed(Many * PoseFloats);
@@ -1457,14 +1485,14 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 			// Nobody walks through a scene, or uses the body of somebody in it.
 			if (FMath::Abs(W.S - StageS) < 800.f && FMath::Abs(W.Lat) < HalfWidth(StageS) + 60.f) continue;
 			bool bTaken = false;
-			for (const auto& X : Stage) bTaken |= !bFree && X.Key % CrowdPool == i % CrowdPool;
+			for (const auto& X : Stage) bTaken |= !bFree && X.Key % Pool() == i % Pool();
 			if (bTaken) continue;
 		}
 		float BikeS = InS, BikeLat = InLat, BikeSpeed = InSpeed, Way = 1.f, Ahead = W.HomeS - BikeS;
 		if (bFree)
 		{
 			// Distance counts here, in any direction, and the bike as it is seen from their own street.
-			Ahead = Dressed(W, i, 15500.f);
+			Ahead = Dressed(W, i, W.Role >= 0 || FMath::Frac(i * 0.61803f) < Share ? FreeFar : 0.f);
 			if (Ahead < 0.f) continue;
 			const FOn& X = Seen[W.Street];
 			Way = X.Dir;
@@ -1472,12 +1500,12 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 			BikeS = X.bIn ? X.S : W.S + 100000.f * Way;
 			BikeLat = X.Lat;
 		}
-		else if (Ahead < -Behind || Ahead > Far) continue;
+		else if (Ahead < -Behind || Ahead > Far || (W.Role < 0 && FMath::Frac(i * 0.61803f) >= Share)) continue;
 		if (W.Role < 0)
 		{
 			if (First == INDEX_NONE) First = i;
 			Last = i;
-			if (!bFree && i - First >= CrowdPool) continue;
+			if (!bFree && i - First >= Pool()) continue;
 		}
 		++CrowdShown;
 		W.Clock += Dt;
@@ -1536,11 +1564,11 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 		const float Dip = (Sink * (0.62f + 0.38f * FMath::Cos(W.Gait * 4.f * PI))) * Move + 0.8f * (1.f - Move);
 		const float Hip = W.bSit ? 47.f : HipZ - Dip;
 
-		const float Tall = Size * FMath::Clamp(((bFree ? 15500.f : Far) - Ahead) / 1200.f, 0.01f, 1.f) * FMath::Max(1.f - W.In, 0.01f);
+		const float Tall = Size * FMath::Clamp(((bFree ? FreeFar : Far) - Ahead) / 1200.f, 0.01f, 1.f) * FMath::Max(1.f - W.In, 0.01f);
 		FVector P, T, R;
 		Sample(W.S, P, T, R);
 		const FTransform Root(FRotator(0.f, T.Rotation().Yaw + W.Facing, 0.f), P + R * W.Lat, FVector(Tall));
-		const int32 Slot = bFree ? W.Slot : i % CrowdPool;
+		const int32 Slot = bFree ? W.Slot : i % Pool();
 		W.At = Root.GetLocation();
 
 		// ---- body: leans into a run, sways over the standing foot, shoulders turn against the hips
@@ -1553,7 +1581,7 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 		// ---- head: watches the bike go by when it is close, otherwise glances about
 		static const bool bPortraits = FParse::Param(FCommandLine::Get(), TEXT("StormWatch"));
 		const float Off = bFree ? Ahead : Gap;
-		const int32 Level = FMath::Abs(Off) < (bPortraits || W.Role >= 0 ? 16000.f : 1300.f) ? 0 : Off < 3600.f ? 1 : 2;
+		const int32 Level = FMath::Abs(Off) < (bPortraits || W.Role >= 0 ? 16000.f : bPhone ? 420.f : 1300.f) ? 0 : Off < (bPhone ? 1700.f : 3600.f) ? 1 : 2;
 		const float ToBike = FMath::FindDeltaAngleDegrees(W.Facing, FMath::RadiansToDegrees(FMath::Atan2(BikeLat - W.Lat, BikeS - W.S)));
 		const bool bNotice = Gap < 2400.f && Gap > -1500.f && FMath::Abs(ToBike) < 115.f && !bRun && W.Habit != EHabit::Hold;
 		const float Glance = Idle * 16.f * FMath::Sin(W.Clock * 0.7f + Hash * 20.f) + 7.f * FMath::Sin(W.Clock * 0.37f + Hash * 11.f);
@@ -2006,6 +2034,7 @@ void AStormWorld::SetStorm(float A, float Time)
 	M.Sky *= 1.18f;
 	const float Gust = 0.5f + 0.5f * FMath::Sin(Time * 0.7f) * FMath::Sin(Time * 0.31f + 1.f);
 	FogNow = FMath::Lerp(0.022f, FMath::Lerp(0.5f, 0.85f, Gust), A * A);
+	if (StormPhone::Tier() > 1 && Sun->CastShadows) Sun->SetCastShadows(false);
 	Fog->SetFogDensity(FogNow);
 	Fog->SetFogHeightFalloff(FMath::Lerp(0.12f, 0.03f, A));
 	Fog->SetStartDistance(FMath::Lerp(1500.f, 300.f, A));

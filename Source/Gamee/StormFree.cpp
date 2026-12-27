@@ -1,5 +1,6 @@
 // Free ride: roaming the district, small jobs, hidden parcels, and its part of the ride display.
 #include "StormGame.h"
+#include "StormPhone.h"
 #include "RenderUtils.h"
 #include "StormWorld.h"
 #include "SidecarBike.h"
@@ -330,7 +331,7 @@ void AStormHUD::DrawMap(AStormGameMode* G, bool bBig)
 	const AStormWorld* World = G->World;
 	const FLinearColor Cream(1.f, .92f, .8f), Dim(1.f, .85f, .68f, .75f), Gold(1.f, .67f, .22f), Red(1.f, .16f, .08f), Green(.25f, 1.f, .45f);
 	const float K = bBig ? 0.0122f : 0.0074f, Wide = bBig ? 1700.f : 380.f, High = bBig ? 620.f : 236.f;
-	const FVector2D Corner = bBig ? FVector2D(Canvas->SizeX / U * 0.5f - Wide * 0.5f, 246.f) : FVector2D(60.f, 690.f), Zero = Corner + FVector2D(Wide, High) * 0.5f;
+	const FVector2D Corner = bBig ? FVector2D(Canvas->SizeX / U * 0.5f - Wide * 0.5f, 246.f) : FVector2D(60.f, StormPhone::On() ? 246.f : 690.f), Zero = Corner + FVector2D(Wide, High) * 0.5f;
 	const FVector Middle = bBig ? FVector(5000.f, -500.f, 0.f) : G->Bike->GetActorLocation();
 	const FVector2D Low = (Corner + FVector2D(3, 3)) * U, Top = (Corner + FVector2D(Wide - 3, High - 3)) * U;
 	auto At = [&](const FVector& P) { return (Zero + FVector2D(P.X - Middle.X, P.Y - Middle.Y) * K) * U; };

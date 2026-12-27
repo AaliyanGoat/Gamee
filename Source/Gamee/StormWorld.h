@@ -321,7 +321,7 @@ private:
 	bool bWeatherReady = false;
 
 	/** Drawn people share this many sets of body parts. Must divide by 6: three kinds of body, each with two heads. */
-	static constexpr int32 CrowdPool = 540;
+	static int32 Pool();
 	/** Colours, then the pose: see POSE in Tools/import_art.py. */
 	static constexpr int32 PoseFloats = 40;
 	TArray<float> Poses[22];

@@ -1,4 +1,5 @@
 #include "StormGame.h"
+#include "StormPhone.h"
 #include "StormWorld.h"
 #include "SidecarBike.h"
 #include "StormAudio.h"
@@ -61,10 +62,11 @@ void AStormGameMode::StartPlay()
 	bFreeTest = bAuto && FParse::Param(FCommandLine::Get(), TEXT("StormFree"));
 	FParse::Value(FCommandLine::Get(), TEXT("StormTour="), TourAt);
 	// Tests never touch the player's own progress.
-	SaveSlot = bAuto || bMenuTest ? TEXT("StormRunTest") : TEXT("StormRun");
-	if (bAuto || bMenuTest) UGameplayStatics::DeleteGameInSlot(SaveSlot, 0);
+	SaveSlot = bAuto || bMenuTest || FParse::Param(FCommandLine::Get(), TEXT("StormTouchTest")) ? TEXT("StormRunTest") : TEXT("StormRun");
+	if (SaveSlot != TEXT("StormRun")) UGameplayStatics::DeleteGameInSlot(SaveSlot, 0);
 	if (bMenuTest) DropTestGhosts();
 	Save = UStormSave::LoadFrom(SaveSlot);
+	StormPhone::Start();
 	SetDrawScale();
 	if (int32 Kind = 0; FParse::Value(FCommandLine::Get(), TEXT("StormBike="), Kind)) { Save->Bike = FMath::Clamp(Kind, 0, FBikeSpec::Count - 1); Save->Owned[(int32)ELook::Bike] |= 1 << Save->Bike; }
 	if (FParse::Param(FCommandLine::Get(), TEXT("StormSport"))) { Save->Bike = 1; Save->Owned[(int32)ELook::Bike] |= 2; }
@@ -288,7 +290,7 @@ void AStormGameMode::ReadInput()
 	const float Brake = FMath::Max(Down(EKeys::S, EKeys::Down), PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis));
 	float Stick = PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX);
 	if (FMath::Abs(Stick) < 0.15f) Stick = 0.f;
-	const float Steer = Down(EKeys::D, EKeys::Right) - Down(EKeys::A, EKeys::Left) + Stick;
+	const float Steer = Down(EKeys::D, EKeys::Right) - Down(EKeys::A, EKeys::Left) + Stick + TouchSteer;
 	if (Down(EKeys::W, EKeys::A) + Down(EKeys::S, EKeys::D) + Down(EKeys::Up, EKeys::Down) > 0.f) bPad = false;
 	else if (Stick != 0.f || PC->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) > 0.1f) bPad = true;
 	const bool bOver = State == ERunState::Won || State == ERunState::Lost;
@@ -790,6 +792,9 @@ void AStormGameMode::Tick(float Dt)
 
 	static const bool bBench = FParse::Param(FCommandLine::Get(), TEXT("StormBench"));
 	if (bBench) { Bench(Dt); return; }
+	StormPhone::Pace(FApp::GetDeltaTime());
+	TestTouch(FApp::GetDeltaTime());
+	ReadTouch();
 	if (bMenuTest) TestMenu();
 	UpdateMenu(Dt);
 	if (GetWorld()->IsPaused()) return;
@@ -1219,8 +1224,10 @@ void AStormGameMode::AutoReport(float Dt)
 
 // ---------------------------------------------------------------- HUD
 
-void AStormHUD::Text(const FString& T, float X, float Y, float Size, FLinearColor C, float AlignX)
+void AStormHUD::Text(const FString& Say, float X, float Y, float Size, FLinearColor C, float AlignX)
 {
+	const FString T = StormPhone::On() ? StormPhone::Words(Say) : Say;
+	if (T.IsEmpty()) return;
 	// Slate fonts are rasterised at the size asked for, so they stay sharp at any resolution.
 	UFont* Face = GEngine->GetLargeFont();
 	const FSlateFontInfo Font(Face, FMath::Max(7, FMath::RoundToInt(Size * U * 0.72f)), TEXT("Bold"));
@@ -1237,6 +1244,12 @@ void AStormHUD::Text(const FString& T, float X, float Y, float Size, FLinearColo
 void AStormHUD::DrawHUD()
 {
 	Super::DrawHUD();
+	DrawAll();
+	if (AStormGameMode* G = GetWorld()->GetAuthGameMode<AStormGameMode>(); G && G->World && G->Bike) DrawTouch(G);
+}
+
+void AStormHUD::DrawAll()
+{
 	AStormGameMode* G = GetWorld()->GetAuthGameMode<AStormGameMode>();
 	if (!G || !G->World || !G->Bike || !Canvas) return;
 	U = Canvas->SizeY / 1080.f;
@@ -1330,7 +1343,7 @@ void AStormHUD::DrawHUD()
 		const FLinearColor Edge(.02f, .05f, .10f, .055f * (10 - i));
 		DrawRect(Edge, 0, i * D, Canvas->SizeX, D); DrawRect(Edge, 0, Canvas->SizeY - (i + 1) * D, Canvas->SizeX, D);
 	}
-	Text(G->World->PlaceName(G->S), 60, 980, 30, Cream);
+	Text(G->World->PlaceName(G->S), 60, StormPhone::On() ? 536 : 980, 30, Cream);
 	if (G->ZoneAge < 2.6f && !(bFree && (G->NoteAge < 4.f || G->RunTime < 9.f || G->Errand != INDEX_NONE)) && G->State == ERunState::Riding)
 	{
 		FLinearColor C = Cream;
@@ -1339,33 +1352,35 @@ void AStormHUD::DrawHUD()
 	}
 	if (G->WarnAge < 0.2f && G->State == ERunState::Riding && FMath::Fmod(G->RunTime * 2.4f, 1.f) < 0.75f) Text(FString::Printf(TEXT("!  %s  !"), *G->Warning), Mid, 296, 36, Gold, .5f);
 
-	Text(FString::Printf(TEXT("%.0f"), FMath::Abs(G->Bike->SpeedKmh())), W - 60, 930, 86, Cream, 1.f);
-	Text(TEXT("KM/H"), W - 60, 1012, 24, Dim, 1.f);
-	Text(FString::FromInt(G->Bike->Gear()), W - 250, 958, 50, Gold, 1.f);
-	Text(TEXT("GEAR"), W - 240, 1012, 24, Dim, 1.f);
+	// Fingers cover the lower corners of a phone, so what is read there moves up.
+	const float Up = StormPhone::On() ? -690.f : 0.f;
+	Text(FString::Printf(TEXT("%.0f"), FMath::Abs(G->Bike->SpeedKmh())), W - 60, 930 + Up, 86, Cream, 1.f);
+	Text(TEXT("KM/H"), W - 60, 1012 + Up, 24, Dim, 1.f);
+	Text(FString::FromInt(G->Bike->Gear()), W - 250, 958 + Up, 50, Gold, 1.f);
+	Text(TEXT("GEAR"), W - 240, 1012 + Up, 24, Dim, 1.f);
 	if (!bFree || (G->Errand != INDEX_NONE && AStormWorld::Errands()[G->Errand].Kind == EErrand::Carry))
 	{
-		Text(FString::Printf(TEXT("%.0f"), G->Glass), W - 350, 958, 50, G->Glass < 35.f ? Red : Cream, 1.f);
-		Text(Job.Cargo, W - 340, 1012, 24, Dim, 1.f);
+		Text(FString::Printf(TEXT("%.0f"), G->Glass), W - 350, 958 + Up, 50, G->Glass < 35.f ? Red : Cream, 1.f);
+		Text(Job.Cargo, W - 340, 1012 + Up, 24, Dim, 1.f);
 	}
 	const float Fit = G->Bike->Condition;
-	Text(FString::Printf(TEXT("%.0f"), Fit), W - 480, 958, 50, Fit < 35.f ? Red : Fit < 65.f ? Gold : Cream, 1.f);
-	Text(G->Bike->Spec().Called(), W - 480, 1012, 24, Dim, 1.f);
+	Text(FString::Printf(TEXT("%.0f"), Fit), W - 480, 958 + Up, 50, Fit < 35.f ? Red : Fit < 65.f ? Gold : Cream, 1.f);
+	Text(G->Bike->Spec().Called(), W - 480, 1012 + Up, 24, Dim, 1.f);
 	// Boost: filled by close passes, air, drifts and slipstreams
 	const bool bReady = G->Boost > 0.2f;
-	Text(TEXT("BOOST"), W - 60 - 470, 890, 22, bReady ? Gold : Dim);
-	DrawRect(FLinearColor(0, 0, 0, .45f), (W - 440) * U, 898 * U, 380 * U, 10 * U);
-	DrawRect(G->Bike->Boost > 0.f ? FLinearColor(1.f, .45f, .1f) : bReady ? Gold : Dim, (W - 440) * U, 898 * U, 380 * G->Boost * U, 10 * U);
+	Text(TEXT("BOOST"), W - 60 - 470, 890 + Up, 22, bReady ? Gold : Dim);
+	DrawRect(FLinearColor(0, 0, 0, .45f), (W - 440) * U, (898 + Up) * U, 380 * U, 10 * U);
+	DrawRect(G->Bike->Boost > 0.f ? FLinearColor(1.f, .45f, .1f) : bReady ? Gold : Dim, (W - 440) * U, (898 + Up) * U, 380 * G->Boost * U, 10 * U);
 	const TCHAR* Road = G->World->SnowNow > .5f ? TEXT("SNOW  LOW GRIP") : G->World->RainNow > .5f ? TEXT("RAIN  WET ROAD") : TEXT("");
-	Text(Road, 60, 940, 24, Dim);
+	Text(Road, 60, StormPhone::On() ? 500 : 940, 24, Dim);
 	for (int32 i = 0; i < Job.Goals.Num() && G->State == ERunState::Riding || i < Job.Goals.Num() && G->State == ERunState::Ready; ++i)
 	{
 		const FGoal& X = Job.Goals[i];
 		const bool bPaid = (G->Save->Best[G->Delivery].Goals & (1 << i)) != 0, bMet = G->GoalMet(X), bCounts = X.Kind < EGoal::Cargo && X.Need > 1.f && !bMet;
 		// What is settled at the beacon only says it is still on.
 		const FLinearColor C = !bMet ? Dim : X.Kind < EGoal::Cargo ? Gold : Cream;
-		DrawRect(bMet && X.Kind < EGoal::Cargo ? Gold : FLinearColor(1.f, .85f, .68f, .22f), 60 * U, (829 + i * 30) * U, 12 * U, 12 * U);
-		Text(X.Say() + (bCounts ? FString::Printf(TEXT("   %.0f"), G->GoalNow(X)) : FString()) + (bPaid ? TEXT("   paid") : TEXT("")), 82, 820 + i * 30, 21, C);
+		DrawRect(bMet && X.Kind < EGoal::Cargo ? Gold : FLinearColor(1.f, .85f, .68f, .22f), 60 * U, ((StormPhone::On() ? 359 : 829) + i * 30) * U, 12 * U, 12 * U);
+		Text(X.Say() + (bCounts ? FString::Printf(TEXT("   %.0f"), G->GoalNow(X)) : FString()) + (bPaid ? TEXT("   paid") : TEXT("")), 82, (StormPhone::On() ? 350 : 820) + i * 30, 21, C);
 	}
 	if (G->PageNow != INDEX_NONE && G->State == ERunState::Riding) DrawPage(G);
 	if (G->GoalAge < 2.8f && G->State == ERunState::Riding)
@@ -1375,10 +1390,10 @@ void AStormHUD::DrawHUD()
 	}
 	if (G->HintLeft > 0.f && G->State == ERunState::Riding)
 	{
-		const float A = FMath::Clamp(G->HintLeft * 3.f, 0.f, 1.f), Wide = 760.f;
-		DrawRect(FLinearColor(0, 0, 0, .55f * A), (Mid - Wide * .5f) * U, 996 * U, Wide * U, 50 * U);
-		DrawRect(FLinearColor(1.f, .67f, .22f, A), (Mid - Wide * .5f) * U, 996 * U, 5 * U, 50 * U);
-		Text(G->Hint, Mid, 1003, 25, FLinearColor(1.f, .92f, .8f, A), .5f);
+		const float A = FMath::Clamp(G->HintLeft * 3.f, 0.f, 1.f), Wide = 760.f, Low = StormPhone::On() ? -300.f : 0.f;
+		DrawRect(FLinearColor(0, 0, 0, .55f * A), (Mid - Wide * .5f) * U, (996 + Low) * U, Wide * U, 50 * U);
+		DrawRect(FLinearColor(1.f, .67f, .22f, A), (Mid - Wide * .5f) * U, (996 + Low) * U, 5 * U, 50 * U);
+		Text(G->Hint, Mid, 1003 + Low, 25, FLinearColor(1.f, .92f, .8f, A), .5f);
 	}
 	if (const AStormGameMode::FRaider* X = G->State == ERunState::Riding ? G->NearRaider() : nullptr)
 	{

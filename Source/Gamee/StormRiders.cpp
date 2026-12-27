@@ -1,5 +1,6 @@
 // The other riders on the road: raiders who come up and swing at you, and the ghost of the best ride. Also the first-time hints.
 #include "StormGame.h"
+#include "StormPhone.h"
 #include "StormWorld.h"
 #include "SidecarBike.h"
 #include "StormAudio.h"
@@ -282,7 +283,12 @@ void AStormGameMode::UpdateHints(float Dt)
 		if (bAuto) UE_LOG(LogTemp, Display, TEXT("STORM hint at %.0f m: %s"), S / 100.f, *Hint);
 		return true;
 	};
-	auto Key = [this](const TCHAR* Board, const TCHAR* Pad) { return FString(bPad ? Pad : Board); };
+	auto Key = [this](const TCHAR* Board, const TCHAR* Pad)
+	{
+		const FString K = bPad ? Pad : Board;
+		if (!StormPhone::On() || bPad) return K;
+		return FString(K == TEXT("SPACE") ? TEXT("DRIFT") : K == TEXT("CTRL") ? TEXT("SLOW") : K == TEXT("SHIFT") ? TEXT("BOOST") : K == TEXT("H") ? TEXT("HORN") : K == TEXT("C") ? TEXT("DUCK") : *K);
+	};
 	const float Fwd = FMath::Max(Bike->ForwardCms(), 600.f);
 	const FRaider* X = NearRaider();
 	if (Show(Raid, X && X->S > S - 1500.f, TEXT("RAIDER    Steer into it to knock it down, or brake when it swings"))) return;

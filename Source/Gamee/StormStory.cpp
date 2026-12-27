@@ -365,6 +365,8 @@ bool AStormGameMode::TryScene(int32 Which)
 	return bScene;
 }
 
+bool AStormGameMode::IsAsked() const { return bScene && Script()[Scene].IsValidIndex(SceneLine) && Script()[Scene][SceneLine].Ask != 0; }
+
 void AStormGameMode::UpdateScene(float Real)
 {
 	APlayerController* PC = GetWorld()->GetFirstPlayerController();

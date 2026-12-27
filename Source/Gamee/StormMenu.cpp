@@ -1,5 +1,6 @@
 // Title, delivery picker, settings, pause and result screens.
 #include "StormGame.h"
+#include "StormPhone.h"
 #include "StormWorld.h"
 #include "StormDelivery.h"
 #include "StormAudio.h"
@@ -28,6 +29,7 @@ namespace
 
 void AStormGameMode::SetDrawScale()
 {
+	if (StormPhone::On()) return;
 	static const float Part[] = { 60.f, 67.f, 75.f, 80.f };
 	const UGameUserSettings* U = UGameUserSettings::GetGameUserSettings();
 	const int32 Q = U ? U->GetOverallScalabilityLevel() : 3;
@@ -68,7 +70,7 @@ TArray<FString> AStormGameMode::MenuLines() const
 	{
 		UGameUserSettings* U = UGameUserSettings::GetGameUserSettings();
 		const int32 Q = U ? U->GetOverallScalabilityLevel() : -1;
-		TArray<FString> L = { FString::Printf(TEXT("SOUND     %d"), Save->Volume), FString::Printf(TEXT("GRAPHICS     %s"), Q >= 0 && Q < 5 ? Qualities[Q] : TEXT("CUSTOM")),
+		TArray<FString> L = { FString::Printf(TEXT("SOUND     %d"), Save->Volume), StormPhone::On() ? FString(TEXT("GRAPHICS     AUTO")) : FString::Printf(TEXT("GRAPHICS     %s"), Q >= 0 && Q < 5 ? Qualities[Q] : TEXT("CUSTOM")),
 			FString::Printf(TEXT("SCREEN     %s"), U && U->GetFullscreenMode() == EWindowMode::Windowed ? TEXT("WINDOW") : TEXT("FULL")),
 			FString::Printf(TEXT("BEST RIDE GHOST     %s"), Save->bGhost ? TEXT("ON") : TEXT("OFF")), FString::Printf(TEXT("MUSIC     %d"), Save->Music) };
 		// Only from the title: a ride should never be one key away from being thrown out.
@@ -151,7 +153,7 @@ void AStormGameMode::NewGame()
 
 void AStormGameMode::ChangeSetting(int32 Line, int32 By)
 {
-	if (Line == 5) return;
+	if (Line == 5 || (StormPhone::On() && (Line == 1 || Line == 2))) return;
 	UGameUserSettings* U = UGameUserSettings::GetGameUserSettings();
 	if (Line == 0)
 	{
@@ -334,6 +336,7 @@ void AStormGameMode::ReadMenu()
 	else if (Hit({ EKeys::Right, EKeys::D, EKeys::Gamepad_DPad_Right, EKeys::Gamepad_LeftStick_Right })) Press(EMenuKey::Right);
 	else if (Hit({ EKeys::Enter, EKeys::Gamepad_FaceButton_Bottom })) Press(EMenuKey::Accept);
 	else if (Hit({ EKeys::Escape, EKeys::BackSpace, EKeys::Gamepad_FaceButton_Right })) Press(EMenuKey::Back);
+	else if (StormPhone::On()) TapMenu();
 	else
 	{
 		float X = 0.f, Y = 0.f;

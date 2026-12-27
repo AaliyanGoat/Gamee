@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
+#include "InputCoreTypes.h"
 #include "StormGarage.h"
 #include "StormDelivery.h"
 #include "StormGame.generated.h"
@@ -14,6 +15,9 @@ struct FErrand;
 enum class ERunState : uint8 { Ready, Riding, Won, Lost };
 enum class EScreen : uint8 { None, Title, Garage, Deliveries, Settings, Pause, Result, Notebook };
 enum class EMenuKey : uint8 { Up, Down, Left, Right, Accept, Back };
+
+/** One button on a phone's glass and the key it stands for. */
+struct FTouchButton { FKey Key; const TCHAR* Say; FVector2D At; float R; };
 
 /** Rules of the run: storm clock, cargo, score, resets, winning and losing. */
 UCLASS()
@@ -179,6 +183,18 @@ public:
 	TArray<FString> MenuLines() const;
 	bool IsMenu() const { return Screen != EScreen::None; }
 
+	// Phones (StormTouch.cpp)
+	TArray<FTouchButton> TouchButtons(float W) const;
+	/** Keys held down by fingers, and those pressed for one frame. */
+	TSet<FKey> HeldKeys;
+	TArray<FKey> Tapped;
+	/** The finger that steers, where it went down and where it is, and how far it steers, -1 to 1. */
+	int32 Thumb = -1;
+	FVector2D ThumbFrom = FVector2D::ZeroVector, ThumbNow = FVector2D::ZeroVector;
+	float TouchSteer = 0.f;
+	/** Fingers put down by a test. */
+	TArray<FVector2D> TestFingers;
+
 private:
 	float WedgedTime = 0, StormAlpha = 0, HitCooldown = 0, StuckTime = 0, SafeS = 0, PipeStart = -1;
 	int32 BoomsDone = 0, Boosts = 0;
@@ -325,6 +341,14 @@ private:
 	void Damage(float Amount);
 	void Finish(ERunState Result, const FString& Why = FString());
 	void ReadInput();
+	bool bFinger[10] = {}, bTap = false;
+	FKey Grip[10];
+	FVector2D TapAt = FVector2D::ZeroVector;
+	void ReadTouch();
+	void TapMenu();
+	bool IsAsked() const;
+	/** -StormTouchTest: rides and pauses with made-up fingers. */
+	void TestTouch(float Dt);
 	void CheckStunts();
 	void Recover(bool bPenalty);
 
@@ -363,7 +387,11 @@ private:
 	void DrawScene(AStormGameMode* G);
 	void DrawEnding(AStormGameMode* G);
 	void DrawPage(AStormGameMode* G);
+	void DrawAll();
+	void DrawTouch(AStormGameMode* G);
+	/** A filled circle, or a ring if it has a hole. */
+	void Disc(FVector2D At, float R, const FLinearColor& C, float Hole = 0.f);
 	void Star(float X, float Y, float R, bool bWon);
-	void Text(const FString& T, float X, float Y, float Size, FLinearColor C, float AlignX = 0.f);
+	void Text(const FString& Say, float X, float Y, float Size, FLinearColor C, float AlignX = 0.f);
 	float U = 1.f;
 };
