@@ -120,28 +120,3 @@ for c, late in enumerate((0, .013)):
 mix *= np.minimum(1, (11 - t) / 1.)[:, None]; mix *= .8 / np.abs(mix).max(); mono = mix.mean(1)
 with wave.open(os.path.join(OUT, "S_Siren.wav"), "wb") as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR); w.writeframes((mono * 32767).astype("<i2").tobytes())
 print("S_Siren peak %.2f" % np.abs(mono).max())
-
-# ---------------------------------------------------------------- the ending
-# The figure from the opening come home to D major. It changes where Source/Gamee/StormStory.cpp cuts: 7 14 20 26 s.
-rng = np.random.default_rng(12); LONG = 37.; N = int(LONG * SR); mix = np.zeros((N, 2)); Dj, G, Bm, Aj, Em = (50, 54, 57), (43, 50, 59), (47, 54, 62), (45, 52, 61), (52, 55, 59)
-def put(at, y, gain, pan=0.):
-    i = int(at * SR); y = y[:max(0, N - i)]; a = (pan + 1) * np.pi / 4
-    mix[i:i + len(y), 0] += y * gain * np.cos(a) * 1.41; mix[i:i + len(y), 1] += y * gain * np.sin(a) * 1.41
-for at, s, ch in ((0, 3.7, Bm), (3.5, 3.7, G), (7, 3.7, Dj), (10.5, 3.7, Aj), (14, 3.2, G), (17, 3.2, Dj), (20, 1.7, Bm), (21.5, 1.7, G), (23, 1.7, Dj), (24.5, 1.7, Aj), (26, 2.7, G), (28.5, 1.7, Aj), (30, 6.8, Dj)):
-    big = 0 if at < 7 else .4 if at < 14 else .3 if at < 20 else 1.; long = min(1.2, s / 3)
-    put(at, strings(ch[0] - 12, s, 420 + 500 * big, long * .5, long if s < 6 else 4.5), .20 + .05 * big)
-    for j, n in enumerate(ch): put(at, strings(n + 12, s, 900 + 1500 * big, long * .6, long if s < 6 else 4.5), .06 + .03 * big, (-.6, .6, 0)[j])
-    if at < 20:
-        for q, k, o in ((0, 0, 24), (2, 2, 12), (3, 1, 24), (5, 2, 24)): put(at + q * .5, pluck(ch[k] + o, 3., 7000), .15, (-.45, .45)[q % 2])
-    elif at < 30:
-        for q in range(int(round((s - .2) / .25))): put(at + q * .25, strings((ch[0], ch[2], ch[0] + 12, ch[2])[q % 4] + 12, .23, 2800, .008, .12), .13, -.35 if q % 2 else .35); put(at + q * .25, tick(), .016, .5)
-        for b in np.arange(0, s - .3, .5): put(at + b, drum(52 if b % 1 == 0 else 68, .9, .22), .36 if b % 1 == 0 else .22)
-for at, n, s in ((7.5, 69, 2.5), (9.5, 74, 1.5), (10.5, 73, 3.), (14.5, 71, 2.), (16., 69, 1.5), (17., 66, 3.), (20, 74, 1.6), (21.5, 74, 1.6), (23, 78, 1.6), (24.5, 76, 1.6), (26, 79, 2.6), (28.5, 76, 1.6), (30, 81, 6.), (30.5, 86, 5.5)): put(at, strings(n, s, 3200, .15, min(s * .5, 2.6)), .085, .12)
-for at in (20, 26, 30): put(at - .9, swell(.9), .04); put(at, drum(38, 2.6, .4), .50)
-for c in range(2):
-    s = T(2.4); h = rng.standard_normal(len(s)) * np.exp(-s / .6); h[:int(.018 * SR)] = 0; h = band(h, 180, 5200); h /= np.sqrt((h**2).sum()); L = N + len(h)
-    mix[:, c] += .38 * np.fft.irfft(np.fft.rfft(mix[:, c], L) * np.fft.rfft(h, L), L)[:N]
-mix -= mix.mean(0); mix *= .13 / np.sqrt((mix**2).mean()); mix = np.tanh(mix * 1.15) / 1.15
-n = int(2.5 * SR); mix[-n:] *= np.linspace(1, 0, n)[:, None]; mix *= min(1., .93 / np.abs(mix).max())
-with wave.open(os.path.join(OUT, "S_End.wav"), "wb") as w: w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR); w.writeframes((mix * 32767).astype("<i2").tobytes())
-print("S_End peak %.2f, loudness by part:" % np.abs(mix).max(), " ".join("%d-%ds %.3f" % (a, b, np.sqrt((mix[a * SR:b * SR]**2).mean())) for a, b in ((0, 7), (7, 14), (14, 20), (20, 26), (26, 30), (30, 37))), "clipped", int((np.abs(mix) > .985).sum()))

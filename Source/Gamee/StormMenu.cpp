@@ -38,7 +38,15 @@ TArray<FString> AStormGameMode::MenuLines() const
 {
 	switch (Screen)
 	{
-	case EScreen::Title: return { TEXT("RIDE"), TEXT("FREE RIDE"), TEXT("GARAGE"), TEXT("SETTINGS"), TEXT("QUIT") };
+	case EScreen::Title: return { TEXT("RIDE"), TEXT("FREE RIDE"), TEXT("GARAGE"), TEXT("SETTINGS"), TEXT("ELI'S NOTEBOOK"), TEXT("QUIT") };
+	case EScreen::Notebook:
+	{
+		TArray<FString> L;
+		for (int32 i = 0; i < 10; ++i) L.Add(FString::Printf(TEXT("PAGE %d"), i + 1));
+		L.Add(bSure ? TEXT("SURE?  ENTER AGAIN") : TEXT("HEAR THE STORY AGAIN"));
+		L.Add(TEXT("BACK"));
+		return L;
+	}
 	case EScreen::Garage:
 	{
 		TArray<FString> L;
@@ -102,6 +110,8 @@ void AStormGameMode::StartDelivery(int32 Which)
 {
 	if (LoadNext != INDEX_NONE) return;
 	LeaveFree();
+	// Before the eighth, Kestrel tells what happened the night the light went out.
+	if (Which == 7 && !(Save->Told & (1 << 21)) && (!bAuto || bScenes)) { RollFilm(true); return; }
 	UGameplayStatics::SetGamePaused(this, false);
 	LoadNext = Which;
 	bNextIsTitle = false;
@@ -266,6 +276,7 @@ void AStormGameMode::Press(EMenuKey Key)
 		else if (Cursor == 1) StartDelivery(FDelivery::Free);
 		else if (Cursor == 2) OpenGarage();
 		else if (Cursor == 3) { SettingsFrom = EScreen::Title; Open(EScreen::Settings); }
+		else if (Cursor == 4) Open(EScreen::Notebook);
 		else UKismetSystemLibrary::QuitGame(this, GetWorld()->GetFirstPlayerController(), EQuitPreference::Quit, false);
 		break;
 	case EScreen::Garage:
@@ -275,6 +286,10 @@ void AStormGameMode::Press(EMenuKey Key)
 	case EScreen::Deliveries:
 		if (bBack || Cursor == Count - 1) Open(EScreen::Title);
 		else if (Save->IsOpen(Cursor)) StartDelivery(Cursor);
+		break;
+	case EScreen::Notebook:
+		if (bBack || Cursor == Count - 1) Open(EScreen::Title, 4);
+		else if (Cursor == Count - 2) { if (bSure) { HearAgain(); Open(EScreen::Title); } else bSure = true; }
 		break;
 	case EScreen::Settings:
 		if (bBack || Cursor == Count - 1) Open(SettingsFrom, SettingsFrom == EScreen::Title ? 3 : 2);
@@ -291,7 +306,7 @@ void AStormGameMode::Press(EMenuKey Key)
 	{
 		const bool bNext = Count == 4;
 		// The last delivery ends the story, once.
-		if (State == ERunState::Won && Delivery == FDelivery::All().Num() - 1 && !(Save->Told & (1 << 20))) { RollEnding(); break; }
+		if (State == ERunState::Won && Delivery == FDelivery::All().Num() - 1 && !(Save->Told & (1 << 22))) { RollFilm(false); break; }
 		if (bBack || Cursor == Count - 1) GoToTitle();
 		else if (Cursor == Count - 2) { GoToTitle(); bNextIsGarage = true; }
 		else StartDelivery(bNext && Cursor == 0 ? Delivery + 1 : Delivery);
@@ -361,6 +376,7 @@ void AStormGameMode::UpdateMenu(float Dt)
 		bIntro = bEnding = bScene = false;
 		Bike->SetActorHiddenInGame(false);
 		if (Next == FDelivery::Free) WakeStreets();
+		World->ClearStage();
 		World->Load(Next);
 		Restart();
 		UE_LOG(LogTemp, Display, TEXT("STORM loaded delivery %d in %.2f s"), Next + 1, FPlatformTime::Seconds() - Start);
@@ -374,7 +390,7 @@ void AStormGameMode::UpdateMenu(float Dt)
 		}
 		else Open(EScreen::None);
 		if (PC && !bNextIsTitle) PC->SetViewTarget(Bike);
-		if (bNextIsEnding) { bNextIsEnding = false; StartEnding(); }
+		if (bNextIsEnding || bNextIsNight) { const bool bNight = bNextIsNight; bNextIsEnding = bNextIsNight = false; StartFilm(bNight); }
 		else if (!bNextIsTitle && Next != FDelivery::Free && !bScenes) TryScene(Delivery);
 		return;
 	}
@@ -430,12 +446,12 @@ void AStormHUD::DrawMenu(AStormGameMode* G)
 	const float W = Canvas->SizeX / U;
 	const FLinearColor Cream(1.f, .92f, .8f), Dim(1.f, .85f, .68f, .75f), Gold(1.f, .67f, .22f), Red(1.f, .16f, .08f), Off(1.f, .85f, .68f, .32f);
 	const TArray<FString> L = G->MenuLines();
-	const bool bList = G->Screen == EScreen::Deliveries, bGarage = G->Screen == EScreen::Garage;
+	const bool bList = G->Screen == EScreen::Deliveries, bGarage = G->Screen == EScreen::Garage, bBook = G->Screen == EScreen::Notebook;
 
 	// Darker behind the words, fading out towards the picture.
-	const float Wide = bList ? W : 900.f;
+	const float Wide = bList || bBook ? W : 900.f;
 	if (G->GetWorld()->IsPaused() || G->Screen == EScreen::Result) DrawRect(FLinearColor(0, 0, 0, .35f), 0, 0, Canvas->SizeX, Canvas->SizeY);
-	for (int32 i = 0; i < 48; ++i) DrawRect(FLinearColor(.012f, .007f, .004f, (bList ? .62f : .72f) * (bList ? 1.f : 1.f - FMath::SmoothStep(0.35f, 1.f, i / 48.f))), FMath::FloorToFloat(Wide * U * i / 48.f), 0, FMath::FloorToFloat(Wide * U * (i + 1) / 48.f) - FMath::FloorToFloat(Wide * U * i / 48.f), Canvas->SizeY);
+	for (int32 i = 0; i < 48; ++i) DrawRect(FLinearColor(.012f, .007f, .004f, (bList || bBook ? .62f : .72f) * (bList || bBook ? 1.f : 1.f - FMath::SmoothStep(0.35f, 1.f, i / 48.f))), FMath::FloorToFloat(Wide * U * i / 48.f), 0, FMath::FloorToFloat(Wide * U * (i + 1) / 48.f) - FMath::FloorToFloat(Wide * U * i / 48.f), Canvas->SizeY);
 
 	const FDelivery& Now = G->World->Job();
 	const bool bWon = G->State == ERunState::Won;
@@ -444,6 +460,7 @@ void AStormHUD::DrawMenu(AStormGameMode* G)
 	switch (G->Screen)
 	{
 	case EScreen::Deliveries: Head = TEXT("DELIVERIES"); Under.Empty(); break;
+	case EScreen::Notebook: Head = TEXT("ELI'S NOTEBOOK"); Under = G->bSure ? TEXT("Everything you have won and bought stays yours") : TEXT("Found in the pocket of the sidecar"); break;
 	case EScreen::Garage: Head = TEXT("GARAGE"); Under = TEXT("Upgrades fit everything you own"); break;
 	case EScreen::Settings: Head = TEXT("SETTINGS"); Under = G->Cursor == 5 && G->MenuLines().Num() == 7 ? TEXT("Starts again at the first delivery, with no coins") : TEXT("Left and right to change"); break;
 	case EScreen::Pause: Head = TEXT("PAUSED"); Under = Now.Name; break;
@@ -454,14 +471,14 @@ void AStormHUD::DrawMenu(AStormGameMode* G)
 	Text(Head, 110, bTitle ? 250 : 120, bTitle ? 118 : 72, HeadColor);
 	Text(Under, 116, bTitle ? 400 : 212, 28, Dim);
 
-	float Y = bTitle ? 476.f : G->Screen == EScreen::Result && bWon ? 700.f : bList ? 260.f : bGarage ? 284.f : 340.f;
-	const float Row = bList ? 66.f : bGarage ? 62.f : 72.f, High = bList || bGarage ? 54.f : 62.f;
+	float Y = bTitle ? 476.f : G->Screen == EScreen::Result && bWon ? 700.f : bList || bBook ? 260.f : bGarage ? 284.f : 340.f;
+	const float Row = bList ? 66.f : bBook ? 58.f : bGarage || bTitle ? 62.f : 72.f, High = bBook ? 48.f : bList || bGarage || bTitle ? 54.f : 62.f;
 	G->Lines.Reset();
 	for (int32 i = 0; i < L.Num(); ++i, Y += Row)
 	{
-		const bool bHere = i == G->Cursor, bJob = bList && i < L.Num() - 1, bShut = bJob && !G->Save->IsOpen(i);
+		const bool bHere = i == G->Cursor, bJob = bList && i < L.Num() - 1, bShut = (bJob && !G->Save->IsOpen(i)) || (bBook && i < 10 && !(G->Save->Pages & (1 << i)));
 		if (bHere) { DrawRect(FLinearColor(1.f, .67f, .22f, .13f), 92 * U, (Y - 9) * U, 640 * U, High * U); DrawRect(Gold, 92 * U, (Y - 9) * U, 5 * U, High * U); }
-		Text(L[i], 120, Y, bList || bGarage ? 34 : 40, bShut ? Off : bHere ? Gold : Cream);
+		Text(L[i], 120, Y, bBook ? 30 : bList || bGarage ? 34 : bTitle ? 37 : 40, bShut ? Off : bHere ? Gold : Cream);
 		ELook K; EPart P;
 		if (bGarage && AStormGameMode::LookAt(i, K))
 		{
@@ -479,7 +496,7 @@ void AStormHUD::DrawMenu(AStormGameMode* G)
 			Text(Has >= FGarage::MaxLevel ? FString(TEXT("FULL")) : FString::FormatAsNumber(Cost), 712, Y + 3, 28, Has < FGarage::MaxLevel && G->Save->Coins >= Cost ? Gold : Off, 1.f);
 		}
 		if (bJob && !bShut) for (int32 s = 0; s < 3; ++s) Star(630.f + s * 34.f, Y + 19.f, 13.f, s < G->Save->Best[i].Stars);
-		if (bShut) Text(TEXT("LOCKED"), 712, Y + 5, 24, Off, 1.f);
+		if (bShut) Text(bBook ? TEXT("NOT FOUND") : TEXT("LOCKED"), 712, Y + (bBook ? 3 : 5), bBook ? 21 : 24, Off, 1.f);
 		G->Lines.Add(FBox2D(FVector2D(92 * U, (Y - 9) * U), FVector2D(732 * U, (Y - 9 + High) * U)));
 	}
 
@@ -538,6 +555,31 @@ void AStormHUD::DrawMenu(AStormGameMode* G)
 		}
 	}
 
+	if (bBook && G->Cursor < 10)
+	{
+		const float X = 860.f;
+		DrawRect(FLinearColor(1.f, .67f, .22f, .35f), (X - 40) * U, 251 * U, 2 * U, 640 * U);
+		if (G->Save->Pages & (1 << G->Cursor))
+		{
+			// A leaf of old paper.
+			DrawRect(FLinearColor(.60f, .47f, .31f, .94f), X * U, 300 * U, 960 * U, 380 * U);
+			DrawRect(FLinearColor(.42f, .10f, .06f, .55f), (X + 74) * U, 300 * U, 2 * U, 380 * U);
+			for (int32 i = 0; i < 5; ++i) DrawRect(FLinearColor(.16f, .20f, .26f, .28f), X * U, (396 + i * 62) * U, 960 * U, 2 * U);
+			TArray<FString> Out;
+			for (int32 k = 0; k < 2; ++k)
+			{
+				TArray<FString> Words;
+				FString(AStormGameMode::PageLine(G->Cursor, k)).ParseIntoArray(Words, TEXT(" "));
+				FString Line;
+				for (const FString& Q : Words) { if (Line.Len() + Q.Len() > 46) { Out.Add(Line); Line.Empty(); } Line += (Line.IsEmpty() ? TEXT("") : TEXT(" ")) + Q; }
+				Out.Add(Line);
+			}
+			for (int32 i = 0; i < Out.Num(); ++i) Text(Out[i], X + 100, 352 + i * 62, 34, FLinearColor(.045f, .025f, .018f));
+			Text(FDelivery::All()[G->Cursor].Name, X, 706, 24, Dim);
+		}
+		else Text(FString::Printf(TEXT("Ride %s to find this page"), FDelivery::All()[G->Cursor].Name), X, 300, 30, Dim);
+	}
+	if (bBook && G->Cursor == 10) Text(TEXT("The scenes and the pages start again from the first delivery"), 860, 300, 30, Dim);
 	if (bList && G->Cursor < FDelivery::All().Num())
 	{
 		const FDelivery& D = FDelivery::All()[G->Cursor];
@@ -769,6 +811,13 @@ void AStormGameMode::TestMenu()
 	case 61: Check(TEXT("leaving goes to the title in a delivery city"), Screen == EScreen::Title && !World->IsFree() && Delivery == 1); SettingsFrom = EScreen::Title; Open(EScreen::Settings, 5); break;
 	case 62: Key(EKeys::Enter); break;
 	case 63: Check(TEXT("new game asks first"), bSure && Save->Best[0].Stars == 2); Shot(TEXT("c1sure")); Key(EKeys::Enter); TestNext = Now + 2.5; break;
+	case 65: Save->Pages = 1 | 8; Save->Told = 1 << 20 | 5; Choose(1, 2); Choose(3, 1); Check(TEXT("choices are kept"), UStormSave::LoadFrom(SaveSlot)->Choices == Save->Choices && Holds(-1) && !Holds(1) && Holds(2) && Holds(3) && !Holds(-3)); Open(EScreen::Title, 4); Key(EKeys::Enter); break;
+	case 66: Check(TEXT("notebook opens"), Screen == EScreen::Notebook && Cursor == 0); Shot(TEXT("d1page")); break;
+	case 67: Key(EKeys::Down); break;
+	case 68: Shot(TEXT("d2missing")); break;
+	case 69: Cursor = 10; Key(EKeys::Enter); break;
+	case 70: Check(TEXT("hearing the story again asks first"), bSure && Save->Pages == 9); Key(EKeys::Enter); break;
+	case 71: Check(TEXT("the story starts again, the streets stay awake"), Screen == EScreen::Title && UStormSave::LoadFrom(SaveSlot)->Pages == 0 && Save->Choices == 0 && Save->Told == 1 << 20); break;
 	case 64: Check(TEXT("new game starts from nothing, the old one is kept"), Screen == EScreen::Title && Delivery == 0 && Save->Coins == 0 && !Save->IsOpen(1) && Save->Best[0].Stars == 0 && UStormSave::LoadFrom(SaveSlot + TEXT("Before"))->Best[0].Stars == 2); break;
 	default:
 		// Unreal saves the graphics level on the way out, so put back the one the test found.

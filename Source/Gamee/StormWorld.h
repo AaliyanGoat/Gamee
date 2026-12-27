@@ -57,7 +57,7 @@ struct FObstacle { float S, Lat, Radius; bool bBig; bool bScored = false; /** Sp
 struct FTruck { float S, Dir, Cruise, From, To; int32 Skin, FirstObstacle; float Speed = 0.f, Lat = 0.f, Spin = 0.f, HornWait = 0.f, Yield = 0.f; FVector Pos = FVector::ZeroVector; bool bHonk = false; /** In the district: which way round the ring, and how far. */ int32 Lap = 0; float U = 0.f; /** A town car instead of a truck. */ bool bCar = false; float HalfLong() const { return bCar ? 165.f : 318.f; } float Spread() const { return bCar ? 90.f : 240.f; } float Wide() const { return bCar ? 95.f : 130.f; } };
 
 /** What a person is doing when nothing is bearing down on them. */
-enum class EHabit : uint8 { Walk, Hang, Talk, Fold };
+enum class EHabit : uint8 { Walk, Hang, Talk, Fold, /** Only in scenes: head down with the hands together, arms thrown up, and holding on to somebody. */ Bow, Glad, Hold };
 
 struct FWalker
 {
@@ -76,6 +76,13 @@ struct FWalker
 	float In = 0.f;
 	/** Who they are playing in a scene, or -1. */
 	int32 Role = INDEX_NONE;
+	/** In a scene: sitting down, how fast they go to their mark, and how far their head has sunk or lifted. */
+	bool bSit = false;
+	float Hurry = 95.f, Bow = 0.f, Joy = 0.f;
+	/** Until when they are speaking, on their own clock, and what their face is doing: blink, mouth, smile, sadness. */
+	float Speaks = 0.f;
+	float Face[4] = { 0.f, 0.f, 0.f, 0.f };
+	FVector3f Rest[2] = { FVector3f::ZeroVector, FVector3f::ZeroVector };
 };
 
 /** Something that wakes up as the rider comes near. T is the time since it did, or below 0. */
@@ -86,6 +93,18 @@ enum class EPickup : uint8 { Repair, Boost, Drop };
 struct FPickup { float S, Lat; EPickup Kind; int32 FirstPart, Parts; bool bDone = false; };
 
 /** Builds the whole route from code: road, city, props, crowd, lighting and storm. */
+/** Adds up how long a piece of the game takes, for test runs with -StormCost. Costs nothing otherwise. */
+struct FStormCost
+{
+	static bool bOn;
+	static TMap<const void*, double> Spent;
+	FStormCost(const TCHAR* In) : Name(In), From(bOn ? FPlatformTime::Seconds() : 0.0) {}
+	~FStormCost() { if (bOn) Spent.FindOrAdd(Name) += FPlatformTime::Seconds() - From; }
+	const TCHAR* Name;
+	double From;
+};
+#define STORM_COST(Name) FStormCost PREPROCESSOR_JOIN(Cost, __LINE__)(TEXT(Name))
+
 UCLASS()
 class GAMEE_API AStormWorld : public AActor
 {
@@ -135,6 +154,8 @@ public:
 	/** Materials for the crowd, which bend at the joints in the vertex shader. */
 	UMaterialInterface* PersonMaterial(FName Slot, float ShoulderY, bool bClose);
 	static UMaterialInterface* PartMaterial(UObject* Outer, FName Slot, const FLinearColor* Main = nullptr, bool bLit = false);
+	/** A window with a room to look into, lit or dark. */
+	static UMaterialInterface* PaneMaterial(UObject* Outer, bool bLit);
 	/** Material for scenery: a tinted surface texture laid on in world space, so it never stretches. */
 	static UMaterialInstanceDynamic* Surface(UObject* Outer, const TCHAR* Texture, FLinearColor C, float Rough, float Tile, float Dust, float Metallic = 0.f);
 	/** Tears the city down and builds the one for this delivery, everything back at its start. */
@@ -181,11 +202,17 @@ public:
 	void ClearStage();
 	FVector FaceOf(int32 Walker) const;
 	/** Everybody's height as a share of the model's. Nell, Tomas and Kestrel have their own. */
-	float SizeOf(int32 Walker) const { const int32 Part = Walkers[Walker].Role; return Part == 0 ? 0.98f : Part == 1 ? 1.0f : Part == 2 ? 1.02f : 0.92f + 0.15f * FMath::Frac(Walker * 0.61803f); }
+	float SizeOf(int32 Walker) const { const int32 Part = Walkers[Walker].Role; return Part == 0 ? 0.98f : Part == 1 ? 1.0f : Part == 2 ? 1.02f : Part == 4 ? 1.05f : 0.92f + 0.15f * FMath::Frac(Walker * 0.61803f); }
 	/** The rival's bike in a scene, and one that stands in for the rider's in the last film. */
 	UPROPERTY(Transient) FRoadBike Guest;
 	UPROPERTY(Transient) FRoadBike Double;
 	void LeaveBike(FRoadBike& B, float S, float Lat, float Turn);
+	/** Things set down for a scene. High makes it that tall, 0 leaves it its own size. ClearStage takes them away. */
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> StageProps;
+	UPROPERTY(Transient) TObjectPtr<class UPointLightComponent> StageLight;
+	UStaticMeshComponent* PutProp(const TCHAR* Model, const FVector& At, float Yaw, float High = 0.f, const FLinearColor* Paint = nullptr);
+	void ClearGround(const FVector& Mid, float Around);
+	void Glimmer(const FVector& At, float Bright);
 	FVector LanternOf(int32 Tower) const { return LanternAt.IsValidIndex(Tower) ? LanternAt[Tower] : FVector::ZeroVector; }
 
 	// The time of day in the district (StormDay.cpp)
@@ -250,6 +277,9 @@ public:
 	/** Sparks, splinters and dust where something was hit. Hard is 0 to 1. */
 	void Crash(FVector At, FVector Along, float Hard);
 	void Smoke(FVector At, FVector Vel, float Dark);
+	void Splash(FVector At, FVector Vel, float Deep);
+	/** How deep the standing water is here, 0 to 1, the same as the road material draws it. */
+	float PuddleAt(const FVector& At, float S) const;
 	/** Beams across the road at head height: S of each, in order. */
 	TArray<float> Lows;
 	/** Lightning about to strike: where, and seconds left. It shows as a closing ring on the road. */
@@ -264,7 +294,7 @@ public:
 
 private:
 	enum EGroup { Wall0, Wall1, Wall2, Wall3, Window, WindowLit, Shop, ShopLit, WindowDusk, ShopDusk, Glow, Trim, Metal, Awning0, Awning1, Awning2, Canopy0, Canopy1, Canopy2,
-		Cloth0, Cloth1, Cloth2, Crate, Barrel, Pipe, Cable, Guard, Ramp, Person0, Person1, Person2, Person3, Person4, Person5, PersonFar0, PersonFar1, PersonFar2, PersonFar3, PersonFar4, PersonFar5, PersonTiny0, PersonTiny1, PersonTiny2, PersonTiny3, PersonTiny4, PersonTiny5, Dust, Lamp, Ground, Water,
+		Cloth0, Cloth1, Cloth2, Crate, Barrel, Pipe, Cable, Guard, Ramp, Person0, Person1, Person2, Person3, Person4, Person5, PersonFar0, PersonFar1, PersonFar2, PersonFar3, PersonFar4, PersonFar5, PersonTiny0, PersonTiny1, PersonTiny2, PersonTiny3, PersonTiny4, PersonTiny5, PersonNell, PersonTomas, PersonKestrel, PersonEli, Dust, Lamp, Ground, Water,
 		Balcony, AirCon, Stall, Tank, Sign, Truck0, Truck1, TruckWheel, Car0, Car1, CarWheel, LampPost, Far0, Far1, Beacon, Lens, DamTower, Trash, Rubble, Papers, Junk, Flag, Jersey, Trestle, Wagon0, Wagon1, Container0, Container1, Container2, Rock, Arch, Ship, Spark, Chip, Puff, Kerb, Mark, Stone, Tree0, Tree1, Ivy, Planter, GroupCount };
 
 	UPROPERTY() TObjectPtr<class UDirectionalLightComponent> Sun;
@@ -293,8 +323,15 @@ private:
 	/** Drawn people share this many sets of body parts. Must divide by 6: three kinds of body, each with two heads. */
 	static constexpr int32 CrowdPool = 540;
 	/** Colours, then the pose: see POSE in Tools/import_art.py. */
-	static constexpr int32 PoseFloats = 36;
-	TArray<float> Poses[18];
+	static constexpr int32 PoseFloats = 40;
+	TArray<float> Poses[22];
+	/** Where each figure stands and whose it is, kept from frame to frame: those far off are sent less often. */
+	TArray<FTransform> Stands[22];
+	TArray<int32> Whose[22];
+	TArray<uint32> SeenOn[22];
+	float SendIn[22] = {};
+	uint32 CrowdFrame = 0;
+	float TruckView = 0.f;
 	TArray<FVector2f> Stalls;
 	TArray<float> LampDelay;
 	float LitTime = -1.f;

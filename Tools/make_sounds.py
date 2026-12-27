@@ -32,7 +32,7 @@ def motor(hz, s, modes, rough, clatter):
         m = int(.0035 * SR); x[(p + np.arange(m)) % n] += a * np.hanning(m) * (1 + .35 * rng.standard_normal(m))
     gate = np.fft.irfft(np.fft.rfft(np.abs(x)) * np.fft.rfft(np.exp(-np.arange(n) / SR / .004)), n)
     y = ring(x - x.mean(), modes); y /= y.std(); c = band(noise(s), 1800, 5200) * gate; return y + clatter * c / c.std()
-save("S_Engine", motor(60, 4, [(82, .020, 1.), (168, .012, .8), (330, .007, .5), (720, .004, .25)], .10, .16), .20, True)
+motor(60, 4, [(82, .020, 1.)], .10, .16)  # the old engine; make_engines.py makes the real ones. Kept so that the sounds after it stay the same
 save("S_Truck", motor(26, 4, [(48, .035, 1.), (96, .02, .9), (190, .012, .6), (410, .006, .4)], .16, .30), .20, True)
 save("S_Wind", band(noise(8), 220, 1500) * (.55 + .45 * slow(8, 9)), .16, True)
 w = band(noise(12), 40, 420) * (.5 + .5 * slow(12, 7)); t = T(12); g = slow(12, 6)
@@ -71,7 +71,7 @@ ch = sum(np.sin(2 * np.pi * f * t + .3 * np.sin(2 * np.pi * .7 * t + i)) / (1 + 
 t = T(2.6); f = 160 * np.exp(-t * .55); save("S_Lost", (np.sin(2 * np.pi * np.cumsum(f) / SR) + .5 * np.sin(2 * np.pi * np.cumsum(f * 1.19) / SR)) * np.exp(-t / 1.0), .15, False)
 d = np.zeros(int(6 * SR)); d[rng.integers(0, len(d), 5200)] = rng.random(5200)**3 * 9
 save("S_Rain", band(noise(6), 700, 7000) * .5 + ring(d, [(2100, .002, 1.), (3700, .0015, .8), (900, .004, .5)]) * .35, .13, True)
-t = T(1.1); save("S_Boost", band(noise(1.1), 120, 2600) * (1 - np.exp(-t / .05)) * np.exp(-t / .4) * 2 + np.sin(2 * np.pi * np.cumsum(70 + 190 * t) / SR) * np.exp(-t / .5), .19, False)
+noise(1.1)  # the boost is in make_engines.py too
 t = T(4.2); roll = band(noise(4.2), 28, 240); crack = band(noise(4.2), 900, 8000)
 save("S_Thunder", roll / roll.std() * np.exp(-t / 1.1) * (.55 + .45 * slow(4.2, 9)) * 1.5 + crack / crack.std() * (np.exp(-t / .05) + .5 * np.exp(-np.maximum(t - .13, 0) / .07) * (t > .13)) * 1.6, .19, False)
 print("SOUNDS DONE")

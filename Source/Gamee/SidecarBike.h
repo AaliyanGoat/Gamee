@@ -38,6 +38,8 @@ struct FBikeSpec
 	/** Wheels at rest, from the same place. Front ones first. */
 	TArray<FVector> Wheels() const;
 	bool Steers(int32 At) const { return At == 0 || (bCar && At == 1); }
+	/** Share of a hard landing that gets through the springs, and how readily the back steps out under power. */
+	float Land = 1.f, Kick = 0.f;
 	static constexpr int32 Count = 5;
 	static const FBikeSpec& Get(int32 i);
 };
@@ -67,6 +69,9 @@ public:
 	/** Swaps the machine: an FBikeSpec by number. */
 	void SetBike(int32 i);
 	const FBikeSpec& Spec() const { return FBikeSpec::Get(Bike); }
+	/** What the tyres can hold sideways, in cm/s2, and how fast that lets the machine turn at this speed. */
+	float Holds() const;
+	float Bite(float Speed) const;
 	bool IsAirborne() const { return AirTime > 0.12f; }
 	bool IsTipped() const { return GetActorUpVector().Z < 0.35f; }
 	/** Sideways slip of the tyres, for the skid sound. */
@@ -89,6 +94,8 @@ public:
 
 	/** Extra shove from the boost, 0 or 1; how well the road holds, 1 being dry; and a push from the wind in cm/s2. */
 	float Boost = 0.f, GripScale = 1.f;
+	/** Still air behind something big, and standing water under the wheels, both 0 to 1. */
+	float Draft = 0.f, Puddle = 0.f;
 	FVector WindPush = FVector::ZeroVector;
 
 	/** Recolours the bottles in the sidecar to suit the delivery. */
@@ -150,6 +157,7 @@ private:
 	float Settle = 0.f, Stun = 0.f, Bent = 1.f, Jolt = 0.f, CrashWait = 0.f;
 	float LeanNow = 0.f, BoostSmooth = 0.f, Dive = 0.f;
 	/** Which way the weight is thrown, in g: forwards is negative. Nose up or down in degrees and body sunk on its springs, each with its own speed. */
+	float Press = 1.f; // how hard the tyres are pressed on the road, 1 being the machine at rest
 	float Weight = 0.f, Nose = 0.f, NoseSpeed = 0.f, Sunk = 0.f, SunkSpeed = 0.f;
 	int32 LastGear = 1;
 	float ShiftWait = 0.f;

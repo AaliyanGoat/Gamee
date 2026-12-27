@@ -55,6 +55,9 @@ AStormWorld::AStormWorld()
 	Sky->SetMobility(EComponentMobility::Movable);
 	Sky->bRealTimeCapture = true;
 	Sky->Intensity = 1.6f;
+	// Light thrown back up by the dusty ground, instead of blackness from below.
+	Sky->bLowerHemisphereIsBlack = true;
+	Sky->LowerHemisphereColor = FLinearColor(.20f, .155f, .115f);
 
 	Fog = CreateDefaultSubobject<UExponentialHeightFogComponent>(TEXT("Fog"));
 	Fog->SetupAttachment(RootComponent);
@@ -72,7 +75,7 @@ AStormWorld::AStormWorld()
 	PP.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
 	PP.AutoExposureApplyPhysicalCameraExposure = false;
 	PP.bOverride_AutoExposureBias = true;
-	PP.AutoExposureBias = 0.72f;
+	PP.AutoExposureBias = 0.62f;
 	PP.bOverride_VignetteIntensity = true;
 	PP.VignetteIntensity = 0.32f;
 	PP.bOverride_MotionBlurAmount = true;
@@ -82,7 +85,7 @@ AStormWorld::AStormWorld()
 	// Cooler shadows against the warm sun, a little more contrast, and crisper edges.
 	PP.bOverride_ColorContrast = PP.bOverride_ColorSaturation = PP.bOverride_ColorGainShadows = PP.bOverride_ColorGainHighlights = PP.bOverride_Sharpen = true;
 	PP.ColorContrast = FVector4(1.10, 1.10, 1.10, 1.);
-	PP.ColorSaturation = FVector4(1.12, 1.12, 1.12, 1.);
+	PP.ColorSaturation = FVector4(1.02, 1.02, 1.02, 1.);
 	PP.ColorGainShadows = FVector4(0.90, 0.99, 1.20, 1.);
 	PP.ColorGainHighlights = FVector4(1.02, 1.0, 0.98, 1.);
 	PP.Sharpen = 0.6f;
@@ -124,6 +127,7 @@ void AStormWorld::Clear()
 	LensAt = 0;
 	BeamPivot = nullptr;
 	TruckBoxes.Reset();
+	for (int32 k = 0; k < 22; ++k) Stands[k].Reset();
 	Specks.Reset();
 	Booms.Reset();
 	Hazards.Reset(); Noise.Reset(); Signs.Reset(); Movers.Reset(); MoverParts.Reset(); Flying.Reset(); Loose.Reset(); Parked.Reset(); Smokers.Reset(); Bits.Reset();
@@ -236,6 +240,9 @@ void AStormWorld::BuildRoute()
 		Stretches.Add({ Z.Key, At, S });
 	}
 }
+
+bool FStormCost::bOn = false;
+TMap<const void*, double> FStormCost::Spent;
 
 void AStormWorld::Sample(float S, FVector& P, FVector& T, FVector& R) const
 {
@@ -359,6 +366,17 @@ static UMaterialInstanceDynamic* Textured(UObject* Outer, const TCHAR* Parent, c
 	M->SetScalarParameterValue(TEXT("Dust"), Dust);
 	M->SetScalarParameterValue(TEXT("Metallic"), Metallic);
 	M->SetScalarParameterValue(TEXT("Emissive"), Emissive);
+	// Brick under plaster and rust under paint keep their own colour.
+	if (FCString::Strncmp(Texture, TEXT("Plaster"), 7) == 0) M->SetScalarParameterValue(TEXT("Bare"), 1.f);
+	if (FCString::Strcmp(Texture, TEXT("Metal")) == 0) M->SetScalarParameterValue(TEXT("Bare"), .75f);
+	return M;
+}
+
+/** A window with a room to look into, lit or dark. */
+UMaterialInterface* AStormWorld::PaneMaterial(UObject* Outer, bool bLit)
+{
+	UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/StormRun/Materials/M_Glass.M_Glass")), Outer);
+	M->SetScalarParameterValue(TEXT("Lit"), bLit ? 1.f : 0.f);
 	return M;
 }
 
@@ -397,7 +415,7 @@ UMaterialInterface* AStormWorld::PartMaterial(UObject* Outer, FName Slot, const 
 		// A photograph with cut-out edges: hair, brows, lashes and eyes.
 		UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/StormRun/Materials/M_Photo.M_Photo")), Outer);
 		if (UTexture* T = ArtTexture(FString::Printf(TEXT("T_%s_P"), *Name.RightChop(6)))) M->SetTextureParameterValue(TEXT("TexD"), T);
-		M->SetScalarParameterValue(TEXT("Rough"), Name == TEXT("Photo_Eye") ? 0.12f : 0.62f);
+		M->SetScalarParameterValue(TEXT("Rough"), Name.StartsWith(TEXT("Photo_Eye")) ? 0.12f : 0.62f);
 		return M;
 	}
 	if (Name.StartsWith(TEXT("Skin_")))
@@ -418,26 +436,41 @@ UMaterialInterface* AStormWorld::PartMaterial(UObject* Outer, FName Slot, const 
 	const FSlot* F = &Slots[0];
 	for (const FSlot& S : Slots) if (Slot == S.Name) F = &S;
 	const bool bMain = F == &Slots[0];
+	if (Name.StartsWith(TEXT("Leaf")))
+	{
+		UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/StormRun/Materials/M_Leaf.M_Leaf")), Outer);
+		M->SetVectorParameterValue(TEXT("C"), F->C);
+		return M;
+	}
 	FLinearColor C = bMain && Main ? *Main : F->C;
 	float Glow = F->Emissive;
 	if (bLit && Slot == TEXT("Pane")) { C = FLinearColor(1.f, .50f, .17f); Glow = 3.2f; }
-	return Textured(Outer, TEXT("/Game/StormRun/Materials/M_Part.M_Part"), F->Tex, C, F->Rough, 1.f, F->Dust, F->Metallic, Glow);
+	return Textured(Outer, TEXT("/Game/StormRun/Materials/M_Part.M_Part"), F->Tex, C, F->Rough, bMain ? .4f : 1.f, F->Dust, F->Metallic, Glow);
 }
 
 UMaterialInterface* AStormWorld::PersonMaterial(FName Slot, float ShoulderY, bool bClose)
 {
 	const FString Name = Slot.ToString();
 	UMaterialInstanceDynamic* M;
-	if (Name.StartsWith(TEXT("Photo_")))
+	if (bClose && (Name.StartsWith(TEXT("Photo_Hair")) || Name.StartsWith(TEXT("Photo_Strand"))))
+	{
+		// Lit strand by strand. The far crowd keeps the plain picture.
+		M = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/StormRun/Materials/M_Hair.M_Hair")), this);
+		if (UTexture* T = ArtTexture(FString::Printf(TEXT("T_%s_P"), *Name.RightChop(6)))) M->SetTextureParameterValue(TEXT("TexD"), T);
+		M->SetScalarParameterValue(TEXT("Shell"), Name.StartsWith(TEXT("Photo_Hair")) ? 1.f : 0.f);
+		M->SetScalarParameterValue(TEXT("Lift"), Name.EndsWith(TEXT("Kestrel")) ? 2.3f : Name.EndsWith(TEXT("Eli")) || Name.EndsWith(TEXT("Nell")) ? 2.f : 1.f);
+	}
+	else if (Name.StartsWith(TEXT("Photo_")))
 	{
 		M = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/StormRun/Materials/M_PersonPhoto.M_PersonPhoto")), this);
 		if (UTexture* T = ArtTexture(FString::Printf(TEXT("T_%s_P"), *Name.RightChop(6)))) M->SetTextureParameterValue(TEXT("TexD"), T);
-		const bool bEye = Name == TEXT("Photo_Eye");
+		const bool bEye = Name.StartsWith(TEXT("Photo_Eye"));
 		M->SetScalarParameterValue(TEXT("Rough"), bEye ? 0.1f : 0.6f);
 		M->SetScalarParameterValue(TEXT("Spec"), bEye ? 0.6f : 0.25f);
 		M->SetScalarParameterValue(TEXT("Soften"), bEye ? 0.f : 1.f);
-		M->SetScalarParameterValue(TEXT("Lift"), bEye ? 1.7f : 1.f);
-		M->SetScalarParameterValue(TEXT("Hair"), bEye || Name == TEXT("Photo_Lash") ? 0.f : 1.f);
+		M->SetScalarParameterValue(TEXT("Lift"), bEye ? .95f : Name.StartsWith(TEXT("Photo_Lash")) || Name.StartsWith(TEXT("Photo_Teeth")) ? 1.f : Name.EndsWith(TEXT("Kestrel")) ? 2.1f : Name.EndsWith(TEXT("Eli")) || Name.EndsWith(TEXT("Nell")) ? 1.6f : 1.f);
+		M->SetScalarParameterValue(TEXT("Eye"), bEye ? 1.f : 0.f);
+		M->SetScalarParameterValue(TEXT("Hair"), bEye || Name == TEXT("Photo_Lash") || Name == TEXT("Photo_Teeth") ? 0.f : 1.f);
 	}
 	else if (Name.StartsWith(TEXT("Skin_")))
 	{
@@ -455,6 +488,7 @@ UMaterialInterface* AStormWorld::PersonMaterial(FName Slot, float ShoulderY, boo
 		M->SetScalarParameterValue(TEXT("Fine"), 0.f);
 	}
 	M->SetScalarParameterValue(TEXT("ShoulderY"), ShoulderY);
+	M->SetScalarParameterValue(TEXT("Face"), bClose ? 1.f : 0.f);
 	return M;
 }
 
@@ -529,8 +563,10 @@ void AStormWorld::AddTruck(float S, float Dir, float From, float To)
 
 void AStormWorld::UpdateTrucks(float Dt, float BikeS, float BikeLat, float BikeSpeed)
 {
+	STORM_COST("UpdateTrucks");
 	if (!Trucks.Num()) return;
 	if (IsFree()) { UpdateLaps(Dt); return; }
+	TruckView = BikeS;
 	TArray<FTransform> X[4], W[2];
 	for (int32 i = 0; i < Trucks.Num(); ++i)
 	{
@@ -599,7 +635,10 @@ void AStormWorld::PlaceTruck(int32 i, const FVector& Fwd, TArray<FTransform>* X,
 			const FQuat Turn = FRotator(0.f, Side > 0.f ? 0.f : 180.f, 0.f).Quaternion() * FRotator(T.Spin * Side, 0.f, 0.f).Quaternion();
 			W[T.bCar].Add(FTransform(Q * Turn, T.Pos + Q.RotateVector(T.bCar ? FVector(Along, 60.f * Side, 32.f) : FVector(Along, 80.f * Side, 46.f))));
 		}
-	TruckBoxes[i]->SetWorldLocationAndRotation(T.Pos + Q.RotateVector(T.bCar ? FVector(-4.f, 0.f, 88.f) : FVector(8.f, 0.f, 128.f)), Q, false, nullptr, bJump ? ETeleportType::TeleportPhysics : ETeleportType::None);
+	// The solid part follows every frame near the rider and now and then further off, where there is nobody to run into it.
+	const float Away = IsFree() ? FVector::DistSquared2D(T.Pos, RiderAt) : FMath::Square(T.S - TruckView);
+	if (!bJump && Away > FMath::Square(9000.f) && (i + GFrameCounter) % 8) bJump = true;
+	else TruckBoxes[i]->SetWorldLocationAndRotation(T.Pos + Q.RotateVector(T.bCar ? FVector(-4.f, 0.f, 88.f) : FVector(8.f, 0.f, 128.f)), Q, false, nullptr, bJump ? ETeleportType::TeleportPhysics : ETeleportType::None);
 	for (int32 k = 0; k < 3; ++k)
 	{
 		FObstacle& O = Obstacles[T.FirstObstacle + k];
@@ -767,7 +806,7 @@ void AStormWorld::BuildRoad()
 		{
 			if (!Sheet[i].V.Num()) continue;
 			Road->CreateMeshSection_LinearColor(Section, Sheet[i].V, Sheet[i].I, Sheet[i].N, Sheet[i].UV, Sheet[i].C, TArray<FProcMeshTangent>(), true);
-			UMaterialInstanceDynamic* M = i ? Surface(this, TEXT("Concrete"), FLinearColor(.245f, .215f, .18f), 1.f, 430.f, 0.f) : Surface(this, Tex[z], Cols[z], 1.f, z == 0 || z == 3 || z == 7 ? 340.f : 620.f, 0.f);
+			UMaterialInstanceDynamic* M = i ? Surface(this, TEXT("Paving"), FLinearColor(.215f, .195f, .17f), 1.f, 430.f, 0.f) : Surface(this, Tex[z], Cols[z], 1.f, z == 0 || z == 3 || z == 7 ? 340.f : 620.f, 0.f);
 			M->SetScalarParameterValue(TEXT("VertexWeather"), 1.f);
 			Road->SetMaterial(Section++, M);
 		}
@@ -1174,13 +1213,13 @@ void AStormWorld::Flush()
 	// Tex set: textured scenery block. Tex null and Mesh starting with SM_: a Blender model, C colours its Main slot. Otherwise flat colour.
 	struct FLook { EGroup G; const TCHAR* Mesh; FLinearColor C; const TCHAR* Tex; float Rough, Tile, Dust, Emissive; bool bSolid, bShadow; float Cull; };
 	const FLook Looks[] = {
-		{ Wall0, Cube, {.47f,.235f,.145f}, TEXT("Plaster"), 1, 520, .3f, 0, false, true, 0 }, { Wall1, Cube, {.66f,.52f,.36f}, TEXT("Plaster"), 1, 610, .3f, 0, false, true, 0 },
-		{ Wall2, Cube, {.22f,.335f,.30f}, TEXT("Plaster"), 1, 560, .3f, 0, false, true, 0 }, { Wall3, Cube, {.36f,.345f,.335f}, TEXT("Concrete"), 1, 700, .25f, 0, false, true, 0 },
+		{ Wall0, Cube, {.29f,.24f,.21f}, TEXT("Brick"), 1, 190, .12f, 0, false, true, 0 }, { Wall1, Cube, {.43f,.345f,.235f}, TEXT("Plaster"), 1, 400, .12f, 0, false, true, 0 },
+		{ Wall2, Cube, {.125f,.215f,.195f}, TEXT("Plaster2"), 1, 430, .12f, 0, false, true, 0 }, { Wall3, Cube, {.36f,.345f,.335f}, TEXT("Concrete"), 1, 700, .25f, 0, false, true, 0 },
 		{ Far0, Cube, {.36f,.23f,.15f}, TEXT("Facade"), 1, 1300, 1, 0, false, true, 0 }, { Far1, Cube, {.27f,.235f,.19f}, TEXT("Facade"), 1, 1440, 1, 0, false, true, 0 },
 		{ Window, TEXT("SM_Window"), {}, nullptr, 0, 0, 0, 0, false, false, 26000 }, { WindowLit, TEXT("SM_Window"), {}, nullptr, 0, 0, 0, 1, false, false, 0 },
 		{ Shop, TEXT("SM_Shop"), {}, nullptr, 0, 0, 0, 0, false, false, 26000 }, { ShopLit, TEXT("SM_Shop"), {}, nullptr, 0, 0, 0, 1, false, false, 0 },
 		{ WindowDusk, TEXT("SM_Window"), {}, nullptr, 0, 0, 0, 0, false, false, 34000 }, { ShopDusk, TEXT("SM_Shop"), {}, nullptr, 0, 0, 0, 0, false, false, 34000 },
-		{ Glow, Cube, {1.f,.55f,.2f}, nullptr, .5f, 0, 0, 5, false, false, 0 }, { Trim, Cube, {.37f,.30f,.235f}, TEXT("Concrete"), 1, 420, .35f, 0, false, false, 0 },
+		{ Glow, Cube, {1.f,.55f,.2f}, nullptr, .5f, 0, 0, 5, false, false, 0 }, { Trim, Cube, {.29f,.245f,.20f}, TEXT("Concrete"), 1, 420, .35f, 0, false, false, 0 },
 		{ Metal, Cube, {.12f,.085f,.065f}, TEXT("Metal"), 1, 260, .2f, 0, false, true, 0 },
 		{ Awning0, TEXT("SM_Awning"), {.36f,.045f,.03f}, nullptr, 0, 0, 0, 0, false, true, 20000 }, { Awning1, TEXT("SM_Awning"), {.42f,.25f,.075f}, nullptr, 0, 0, 0, 0, false, true, 20000 }, { Awning2, TEXT("SM_Awning"), {.085f,.18f,.185f}, nullptr, 0, 0, 0, 0, false, true, 20000 },
 		{ Canopy0, TEXT("SM_Canopy"), {.36f,.045f,.03f}, nullptr, 0, 0, 0, 0, false, true, 0 }, { Canopy1, TEXT("SM_Canopy"), {.42f,.25f,.075f}, nullptr, 0, 0, 0, 0, false, true, 0 }, { Canopy2, TEXT("SM_Canopy"), {.085f,.18f,.185f}, nullptr, 0, 0, 0, 0, false, true, 0 },
@@ -1190,6 +1229,7 @@ void AStormWorld::Flush()
 		{ Guard, Cube, {}, nullptr, 1, 0, 0, 0, true, false, 0 }, { Ramp, Cube, {.30f,.18f,.09f}, TEXT("Wood"), 1, 260, .15f, 0, true, true, 0 },
 		{ Person0, TEXT("SM_PersonJacketA"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { Person1, TEXT("SM_PersonRobeA"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { Person2, TEXT("SM_PersonPorterA"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { Person3, TEXT("SM_PersonJacketB"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { Person4, TEXT("SM_PersonRobeB"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { Person5, TEXT("SM_PersonPorterB"), {}, nullptr, 0, 0, 0, 0, false, true, 0 },
 		{ PersonFar0, TEXT("SM_PersonJacketAFar"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { PersonFar1, TEXT("SM_PersonRobeAFar"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { PersonFar2, TEXT("SM_PersonPorterAFar"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { PersonFar3, TEXT("SM_PersonJacketBFar"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { PersonFar4, TEXT("SM_PersonRobeBFar"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { PersonFar5, TEXT("SM_PersonPorterBFar"), {}, nullptr, 0, 0, 0, 0, false, true, 0 },
+		{ PersonNell, TEXT("SM_PersonNell"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { PersonTomas, TEXT("SM_PersonTomas"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { PersonKestrel, TEXT("SM_PersonKestrel"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { PersonEli, TEXT("SM_PersonEli"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, 
 		{ PersonTiny0, TEXT("SM_PersonJacketATiny"), {}, nullptr, 0, 0, 0, 0, false, false, 0 }, { PersonTiny1, TEXT("SM_PersonRobeATiny"), {}, nullptr, 0, 0, 0, 0, false, false, 0 }, { PersonTiny2, TEXT("SM_PersonPorterATiny"), {}, nullptr, 0, 0, 0, 0, false, false, 0 }, { PersonTiny3, TEXT("SM_PersonJacketBTiny"), {}, nullptr, 0, 0, 0, 0, false, false, 0 }, { PersonTiny4, TEXT("SM_PersonRobeBTiny"), {}, nullptr, 0, 0, 0, 0, false, false, 0 }, { PersonTiny5, TEXT("SM_PersonPorterBTiny"), {}, nullptr, 0, 0, 0, 0, false, false, 0 },
 		{ Beacon, TEXT("SM_Beacon"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { Lens, TEXT("SM_BeaconLens"), {}, nullptr, 0, 0, 0, 0, false, false, 0 }, { DamTower, TEXT("SM_DamTower"), {}, nullptr, 0, 0, 0, 0, false, true, 0 },
 		{ Dust, Cube, {.85f,.42f,.17f}, nullptr, 1, 0, 0, .35f, false, false, 0 }, { Lamp, TEXT("SM_BeaconLamp"), {}, nullptr, 0, 0, 0, 0, false, false, 0 },
@@ -1210,7 +1250,7 @@ void AStormWorld::Flush()
 		{ Rock, TEXT("SM_Rock"), {.38f,.25f,.155f}, TEXT("Concrete"), 1, 420, .2f, 0, false, true, 0 }, { Arch, TEXT("SM_Arch"), {}, nullptr, 0, 0, 0, 0, false, true, 0 }, { Ship, TEXT("SM_Ship"), {.045f,.05f,.06f}, nullptr, 0, 0, 0, 0, false, true, 0 },
 		{ Spark, Cube, {1.f,.55f,.16f}, nullptr, .5f, 0, 0, 30, false, false, 0 }, { Chip, Cube, {.16f,.11f,.07f}, nullptr, .9f, 0, 0, 0, false, false, 0 }, { Puff, Ball, {}, nullptr, 0, 0, 0, 0, false, false, 0 },
 		{ Kerb, Cube, {.43f,.39f,.34f}, TEXT("Concrete"), 1, 190, .15f, 0, false, false, 13000 }, { Mark, Cube, {.62f,.58f,.49f}, TEXT("Concrete"), 1, 150, .3f, 0, false, false, 12000 },
-		{ Stone, Cube, {.56f,.475f,.37f}, TEXT("Concrete"), 1, 230, .2f, 0, false, false, 16000 },
+		{ Stone, Cube, {.36f,.31f,.25f}, TEXT("Concrete"), 1, 230, .2f, 0, false, false, 16000 },
 		{ Tree0, TEXT("SM_Tree0"), {}, nullptr, 0, 0, 0, 0, false, true, 17000 }, { Tree1, TEXT("SM_Tree1"), {}, nullptr, 0, 0, 0, 0, false, true, 17000 },
 		{ Ivy, TEXT("SM_Ivy"), {}, nullptr, 0, 0, 0, 0, false, false, 13000 }, { Planter, TEXT("SM_Planter"), {}, nullptr, 0, 0, 0, 0, false, false, 9000 },
 		{ LampPost, TEXT("SM_LampPost"), {.055f,.05f,.045f}, nullptr, 0, 0, 0, 0, false, true, 0 } };
@@ -1234,9 +1274,9 @@ void AStormWorld::Flush()
 			for (int32 m = 0; m < Slots.Num(); ++m)
 			{
 				const FName Slot = Slots[m].MaterialSlotName;
-				static const float ShoulderY[] = { 19.6f, 17.4f, 18.0f, 17.0f, 19.2f, 17.5f }; // from make_heads.py, which prints them
+				static const float ShoulderY[] = { 19.8f, 17.3f, 17.9f, 16.9f, 19.3f, 17.5f, /* the four in the story */ 16.7f, 18.6f, 17.6f, 19.0f }; // from make_heads.py, which prints them
 				if (L.Tex) C->SetMaterial(m, Surface(this, L.Tex, L.C, L.Rough, L.Tile, L.Dust));
-				else if (g >= Person0 && g <= PersonTiny5) C->SetMaterial(m, PersonMaterial(Slot, ShoulderY[(g - Person0) % 6], g <= Person5));
+				else if (g >= Person0 && g <= PersonEli) C->SetMaterial(m, PersonMaterial(Slot, ShoulderY[g >= PersonNell ? 6 + g - PersonNell : (g - Person0) % 6], g <= Person5 || g >= PersonNell));
 				else if (g == Flag)
 				{
 					UMaterialInstanceDynamic* F = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/StormRun/Materials/M_Flag.M_Flag")), this);
@@ -1244,6 +1284,7 @@ void AStormWorld::Flush()
 					C->SetMaterial(m, F);
 				}
 				else if (Slot == TEXT("Core")) C->SetMaterial(m, Textured(this, TEXT("/Game/StormRun/Materials/M_Lamp.M_Lamp"), TEXT("Clean"), FLinearColor(1.f, .60f, .24f), .35f, 1.f, 0.f, 0.f, g == Lens ? 26.f : 16.f));
+				else if (g >= Window && g <= ShopDusk && Slot == TEXT("Pane")) C->SetMaterial(m, PaneMaterial(this, L.Emissive > 0.f));
 				else C->SetMaterial(m, PartMaterial(this, Slot, &L.C, L.Emissive > 0.f));
 			}
 		}
@@ -1251,6 +1292,9 @@ void AStormWorld::Flush()
 		{
 			UMaterialInstanceDynamic* M = L.Tex ? Surface(this, L.Tex, L.C, L.Rough, L.Tile, L.Dust, g == Metal || g == Pipe ? .45f : 0.f) : Tint(L.C, L.Rough, L.Emissive);
 			C->SetMaterial(0, M);
+			if (L.Tex && L.Mesh == Cube) M->SetScalarParameterValue(TEXT("Flat"), 1.f);
+			if (g >= Wall0 && g <= Wall3) M->SetScalarParameterValue(TEXT("Grime"), .8f);
+			if (g == Water) C->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/StormRun/Materials/M_Water.M_Water")));
 			if (g == Puff) { C->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/StormRun/Materials/M_Puff.M_Puff"))); C->NumCustomDataFloats = 4; }
 		}
 		C->SetCastShadow(L.bShadow);
@@ -1258,11 +1302,11 @@ void AStormWorld::Flush()
 		if (g == Guard) C->SetVisibility(false);
 		if (L.Cull > 0.f) C->SetCullDistances(L.Cull * 0.85f, L.Cull);
 		// Thin hollow models make poor distance fields and black out their own sky light.
-		if (g >= Person0 && g <= PersonTiny5) { C->NumCustomDataFloats = PoseFloats; C->SetBoundsScale(1.3f); }
+		if (g >= Person0 && g <= PersonEli) { C->NumCustomDataFloats = PoseFloats; C->SetBoundsScale(1.3f); }
 		if (g == Lamp || g == Lens) C->NumCustomDataFloats = 1;
 		if (bModel || g == Dust || g == Stone || g == Kerb || g == Mark || g == Metal || g == Trim) C->bAffectDistanceFieldLighting = false;
 		// Everything that stays put is wet or white according to the stretch it stands in.
-		const bool bStill = !(g >= Person0 && g <= PersonTiny5) && g != Dust && g != Lamp && g != Lens && g != Truck0 && g != Truck1 && g != TruckWheel && g != Car0 && g != Car1 && g != CarWheel && g != Glow && g != Guard && g != Cable && g != Ground && g != Flag && g != Spark && g != Chip && g != Puff;
+		const bool bStill = !(g >= Person0 && g <= PersonEli) && g != Dust && g != Lamp && g != Lens && g != Truck0 && g != Truck1 && g != TruckWheel && g != Car0 && g != Car1 && g != CarWheel && g != Glow && g != Guard && g != Cable && g != Ground && g != Flag && g != Spark && g != Chip && g != Puff;
 		if (bStill) C->NumCustomDataFloats = 11;
 		C->RegisterComponent();
 		C->AddInstances(Pending[g], false, true);
@@ -1367,11 +1411,12 @@ void AStormWorld::BuildCrowd()
 	// In order along the route, so neighbours never share a set of body parts.
 	Walkers.Sort([](const FWalker& A, const FWalker& B) { return A.HomeS < B.HomeS; });
 	const FTransform Nowhere(FQuat::Identity, FVector(0, 0, -100000.f), FVector(0.001f));
-	for (int32 G = Person0; G <= PersonTiny5; ++G) Pending[G].Init(Nowhere, CrowdPool / 6);
+	for (int32 G = Person0; G <= PersonEli; ++G) Pending[G].Init(Nowhere, G >= PersonNell ? 1 : CrowdPool / 6);
 }
 
 void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 {
+	STORM_COST("UpdateCrowd");
 	if (!Groups.Num() || !Walkers.Num()) return;
 	constexpr float Behind = 2200.f, Far = 17500.f, Thigh = 41.f, Shin = 38.f, HipZ = 88.f;
 	static const FLinearColor Cloth[] = { {.17f,.105f,.065f}, {.075f,.105f,.12f}, {.30f,.22f,.13f}, {.24f,.055f,.035f}, {.10f,.12f,.07f}, {.36f,.29f,.21f}, {.055f,.05f,.055f}, {.33f,.17f,.05f}, {.13f,.19f,.19f}, {.20f,.15f,.12f} };
@@ -1383,9 +1428,23 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 
 	const FTransform Nowhere(FQuat::Identity, FVector(0, 0, -100000.f), FVector(0.001f));
 	// One figure per person, near or far version; its pose travels as numbers beside it and the material bends it.
-	TArray<FTransform> Where[18];
-	for (auto& X : Where) X.Init(Nowhere, CrowdPool / 6);
-	for (auto& X : Poses) X.SetNumZeroed(CrowdPool / 6 * PoseFloats);
+	// Those nearest move every frame. Further off, where a step is less than a pixel, fifty and then thirty times a second will do.
+	const bool bAll = Dt <= 0.f || Stage.Num() > 0;
+	bool bSend[22];
+	++CrowdFrame;
+	for (int32 k = 0; k < 22; ++k)
+	{
+		const int32 Many = k < 18 ? CrowdPool / 6 : 1;
+		if (Stands[k].Num() != Many)
+		{
+			Stands[k].Init(Nowhere, Many); Whose[k].Init(INDEX_NONE, Many); SeenOn[k].Init(0, Many); Poses[k].SetNumZeroed(Many * PoseFloats);
+			SendIn[k] = 0.004f * (k % 6);
+		}
+		SendIn[k] -= Dt;
+		bSend[k] = bAll || k < 6 || k >= 18 || SendIn[k] <= 0.f;
+		if (bSend[k]) SendIn[k] = k < 12 ? 0.018f : 0.030f;
+	}
+	const auto bDue = [&bSend] { TStaticArray<bool, 22> D; for (int32 k = 0; k < 22; ++k) D[k] = bSend[k]; return D; }();
 	int32 First = INDEX_NONE, Last = INDEX_NONE;
 	CrowdShown = 0;
 	const bool bFree = IsFree();
@@ -1450,7 +1509,7 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 		// Strollers turn back at the end of their beat.
 		if (W.Speed != 0.f && FMath::Abs(W.S - W.HomeS) > 1100.f) W.Speed = FMath::Abs(W.Speed) * (W.S > W.HomeS ? -1.f : 1.f);
 		const float Home = W.HomeLat - W.Lat, HomeAlong = W.Speed != 0.f ? 0.f : W.HomeS - W.S;
-		float Along = W.Speed + (FMath::Abs(HomeAlong) > 12.f ? FMath::Clamp(HomeAlong, -95.f, 95.f) : 0.f), Across = FMath::Abs(Home) > 12.f ? FMath::Clamp(Home * 0.8f, -95.f, 95.f) : 0.f;
+		float Along = W.Speed + (FMath::Abs(HomeAlong) > 12.f ? FMath::Clamp(HomeAlong, -W.Hurry, W.Hurry) : 0.f), Across = FMath::Abs(Home) > 12.f ? FMath::Clamp(Home * 0.8f, -95.f, 95.f) : 0.f;
 		if (bHide && bThere) Along = Across = W.Dodge = 0.f;
 		if (FMath::Abs(W.Dodge) > 60.f) { Along *= 0.35f; Across = W.Dodge; }
 		const float Wish = FMath::Sqrt(Along * Along + Across * Across);
@@ -1475,7 +1534,7 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 		W.Gait = FMath::Frac(W.Gait + Step * Dt / (Stride * Size));
 		const float Sink = FMath::Min(Thigh + Shin - FMath::Sqrt(FMath::Max(FMath::Square(77.5f) - Reach * Reach, 1.f)), 13.f);
 		const float Dip = (Sink * (0.62f + 0.38f * FMath::Cos(W.Gait * 4.f * PI))) * Move + 0.8f * (1.f - Move);
-		const float Hip = HipZ - Dip;
+		const float Hip = W.bSit ? 47.f : HipZ - Dip;
 
 		const float Tall = Size * FMath::Clamp(((bFree ? 15500.f : Far) - Ahead) / 1200.f, 0.01f, 1.f) * FMath::Max(1.f - W.In, 0.01f);
 		FVector P, T, R;
@@ -1486,26 +1545,49 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 
 		// ---- body: leans into a run, sways over the standing foot, shoulders turn against the hips
 		const float Beat = W.Gait * 2.f * PI, Idle = 1.f - Move;
-		const FQuat Chest = FRotator(-(2.f * Move + 13.f * Run) + Idle * 1.2f * FMath::Sin(W.Clock * 0.9f), Move * 6.f * FMath::Cos(Beat) + Idle * 7.f * FMath::Sin(W.Clock * 0.43f + Hash * 9.f), Move * 1.8f * FMath::Sin(Beat) + Idle * 1.6f * FMath::Sin(W.Clock * 0.6f)).Quaternion();
+		W.Bow = FMath::FInterpTo(W.Bow, W.Habit == EHabit::Bow ? 1.f : W.Habit == EHabit::Hold ? 0.55f : 0.f, Dt, 3.f);
+		W.Joy = FMath::FInterpTo(W.Joy, W.Habit == EHabit::Glad ? 1.f : 0.f, Dt, 4.f);
+		const FQuat Chest = FRotator(-7.f * W.Bow + 5.f * W.Joy, 0.f, 0.f).Quaternion() * FRotator(-(2.f * Move + 13.f * Run) + Idle * 1.2f * FMath::Sin(W.Clock * 0.9f), Move * 6.f * FMath::Cos(Beat) + Idle * 7.f * FMath::Sin(W.Clock * 0.43f + Hash * 9.f), Move * 1.8f * FMath::Sin(Beat) + Idle * 1.6f * FMath::Sin(W.Clock * 0.6f)).Quaternion();
 		const FVector Pelvis(0.f, Move * 1.8f * FMath::Sin(Beat) + Idle * 1.5f * FMath::Sin(W.Clock * 0.6f), Hip);
 
 		// ---- head: watches the bike go by when it is close, otherwise glances about
 		static const bool bPortraits = FParse::Param(FCommandLine::Get(), TEXT("StormWatch"));
 		const float Off = bFree ? Ahead : Gap;
-		const int32 Level = FMath::Abs(Off) < (bPortraits ? 16000.f : 1300.f) ? 0 : Off < 3600.f ? 1 : 2;
+		const int32 Level = FMath::Abs(Off) < (bPortraits || W.Role >= 0 ? 16000.f : 1300.f) ? 0 : Off < 3600.f ? 1 : 2;
 		const float ToBike = FMath::FindDeltaAngleDegrees(W.Facing, FMath::RadiansToDegrees(FMath::Atan2(BikeLat - W.Lat, BikeS - W.S)));
-		const bool bNotice = Gap < 2400.f && Gap > -1500.f && FMath::Abs(ToBike) < 115.f && !bRun;
+		const bool bNotice = Gap < 2400.f && Gap > -1500.f && FMath::Abs(ToBike) < 115.f && !bRun && W.Habit != EHabit::Hold;
 		const float Glance = Idle * 16.f * FMath::Sin(W.Clock * 0.7f + Hash * 20.f) + 7.f * FMath::Sin(W.Clock * 0.37f + Hash * 11.f);
-		W.Look = FMath::FInterpTo(W.Look, bNotice ? FMath::Clamp(ToBike, -68.f, 68.f) : Glance, Dt, 5.f);
-		const FQuat HeadQ = FQuat::Slerp(Chest, FQuat::Identity, 0.75f) * FRotator(W.Habit == EHabit::Talk ? Idle * 3.f * FMath::Sin(W.Clock * 2.3f) : 0.f, W.Look, 0.f).Quaternion();
-		const int32 Model = Slot % 6 + Level * 6;
-		Where[Model][Slot / 6] = Root;
-		float* const Pose = &Poses[Model][Slot / 6 * PoseFloats];
+		W.Look = FMath::FInterpTo(W.Look, bNotice ? FMath::Clamp(ToBike, -68.f, 68.f) : W.Habit == EHabit::Hold ? 0.f : Glance, Dt, 5.f);
+		const FQuat HeadQ = FQuat::Slerp(Chest, FQuat::Identity, 0.75f) * FRotator((W.Habit == EHabit::Talk ? Idle * 3.f * FMath::Sin(W.Clock * 2.3f) : 0.f) - 21.f * W.Bow + 9.f * W.Joy, W.Look * (1.f - 0.6f * W.Bow), 0.f).Quaternion();
+		// Nell, Tomas, Kestrel and Eli have a body each; everybody else shares six.
+		static const int32 Own[5] = { 18, 19, 20, INDEX_NONE, 21 };
+		const bool bOwn = W.Role >= 0 && Own[W.Role % 5] != INDEX_NONE;
+		const int32 Model = bOwn ? Own[W.Role % 5] : Slot % 6 + Level * 6, Place = bOwn ? 0 : Slot / 6;
+		SeenOn[Model][Place] = CrowdFrame;
+		if (!bDue[Model] && Whose[Model][Place] == i) continue;
+		Whose[Model][Place] = i;
+		bSend[Model] = true;
+		Stands[Model][Place] = Root;
+		float* const Pose = &Poses[Model][Place * PoseFloats];
+		if (Level == 0)
+		{
+			// ---- face: blinks every few seconds, now and then twice; the mouth follows the syllables
+			const float Beat5 = W.Clock * 0.23f + Hash * 7.f, Since = FMath::Frac(Beat5) / 0.23f, Again = Since - 0.34f;
+			auto Shut = [](float U) { return U > 0.f && U < 0.17f ? FMath::Sin(PI * U / 0.17f) : 0.f; };
+			const float Blink = FMath::Max(Shut(Since), FMath::Frac(FMath::FloorToFloat(Beat5) * 0.618f) < 0.25f ? Shut(Again) : 0.f);
+			const bool bSays = W.Role >= 0 ? W.Clock < W.Speaks : W.Habit == EHabit::Talk && FMath::Sin(W.Clock * 0.9f + Hash * 30.f) > 0.f;
+			const float Say = bSays ? 0.72f * FMath::Clamp(0.20f + 0.20f * FMath::Sin(W.Clock * 17.f) + 0.13f * FMath::Sin(W.Clock * 10.3f + 1.f) + 0.08f * FMath::Sin(W.Clock * 29.f), 0.f, 0.5f) : 0.f;
+			W.Face[0] = FMath::Clamp(Blink + 0.16f * W.Bow, 0.f, 1.f);
+			W.Face[1] = FMath::FInterpTo(W.Face[1], Say, Dt, 22.f);
+			W.Face[2] = FMath::FInterpTo(W.Face[2], 0.55f * W.Joy + (W.Habit == EHabit::Hold ? 0.4f : 0.f), Dt, 5.f);
+			W.Face[3] = FMath::FInterpTo(W.Face[3], W.Habit == EHabit::Bow ? 0.62f : W.Habit == EHabit::Hold ? 0.35f : 0.f, Dt, 3.f);
+			for (int32 k = 0; k < 4; ++k) Pose[36 + k] = W.Face[k];
+		}
 		auto Turn = [Pose](int32 At, const FQuat& Q) { const float Sign = Q.W < 0.f ? -1.f : 1.f; Pose[At] = Q.X * Sign; Pose[At + 1] = Q.Y * Sign; Pose[At + 2] = Q.Z * Sign; };
 		// Those with a part to play always wear the same.
-		static const FLinearColor Dressed3[3][3] = { { {.075f,.105f,.12f}, {.06f,.05f,.045f}, {.36f,.22f,.14f} }, { {.17f,.105f,.065f}, {.085f,.09f,.065f}, {.40f,.255f,.17f} }, { {.03f,.12f,.08f}, {.05f,.05f,.055f}, {.42f,.27f,.18f} } };
+		static const FLinearColor Dressed3[5][3] = { { {.075f,.105f,.12f}, {.06f,.05f,.045f}, {.36f,.22f,.14f} }, { {.17f,.105f,.065f}, {.085f,.09f,.065f}, {.40f,.255f,.17f} }, { {.03f,.12f,.08f}, {.05f,.05f,.055f}, {.42f,.27f,.18f} }, { {.2f,.09f,.04f}, {.05f,.05f,.055f}, {.40f,.255f,.17f} }, { {.13f,.045f,.028f}, {.055f,.062f,.085f}, {.38f,.24f,.155f} } };
 		const FLinearColor Dyes[3] = { Cloth[(i * 7 + i / 10) % UE_ARRAY_COUNT(Cloth)], Legs[(i * 3 + i / 7) % UE_ARRAY_COUNT(Legs)], Skins[Slot % 6][(i / 6 + i / 40) % 3] };
-		for (int32 k = 0; k < 3; ++k) { const FLinearColor& Y = W.Role >= 0 ? Dressed3[W.Role % 3][k] : Dyes[k]; Pose[k * 3] = Y.R; Pose[k * 3 + 1] = Y.G; Pose[k * 3 + 2] = Y.B; }
+		for (int32 k = 0; k < 3; ++k) { const FLinearColor& Y = W.Role >= 0 ? Dressed3[W.Role % 5][k] : Dyes[k]; Pose[k * 3] = Y.R; Pose[k * 3 + 1] = Y.G; Pose[k * 3 + 2] = Y.B; }
 		Pose[9] = Pelvis.Y; Pose[10] = Pelvis.Z;
 		Turn(12, Chest);
 		Turn(15, HeadQ);
@@ -1528,6 +1610,7 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 				Lift = (FMath::Lerp(9.f, 30.f, Run) * FMath::Sin(PI * U) + 7.f * (1.f - E)) * Move;
 				Tip = FMath::Lerp(-32.f, 13.f, E) * Move;
 			}
+			if (W.bSit) { FootX = 43.f - 5.f * k; Lift = 0.f; Tip = 0.f; }
 			// Two-bone leg from hip to ankle, knee forward.
 			const FVector HipAt = Pelvis + FVector(0.f, 9.2f * Side, -1.f);
 			const float Dx = FootX - HipAt.X, Dz = HipAt.Z - (8.f + Lift), D = FMath::Clamp(FMath::Sqrt(Dx * Dx + Dz * Dz), 20.f, Thigh + Shin - 0.4f);
@@ -1540,6 +1623,16 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 			float RestArm = 3.f, RestElbow = 12.f, RestIn = 0.f;
 			if (W.Habit == EHabit::Talk && (k || Hash > 0.5f)) { const float G = W.Clock * 2.1f + k * 1.7f; RestArm = 22.f + 12.f * FMath::Sin(G); RestElbow = 72.f + 26.f * FMath::Sin(G * 1.37f + 1.f); RestIn = 14.f * FMath::Sin(G * 0.8f); }
 			if (W.Habit == EHabit::Fold) { RestArm = 24.f + 5.f * k; RestElbow = 82.f; RestIn = 62.f; }
+			if (W.Habit == EHabit::Bow) { RestArm = 16.f; RestElbow = 50.f; RestIn = 40.f; }
+			if (W.Habit == EHabit::Glad) { RestArm = 58.f + 10.f * FMath::Sin(W.Clock * 5.f + k); RestElbow = 74.f + 12.f * FMath::Sin(W.Clock * 5.f + k * 2.f); RestIn = -14.f; }
+			if (W.Habit == EHabit::Hold) { RestArm = 60.f - 16.f * k; RestElbow = 38.f; RestIn = 34.f; }
+			if (W.bSit && W.Habit != EHabit::Glad && W.Habit != EHabit::Talk) { RestArm = 24.f; RestElbow = 46.f; RestIn = 14.f; }
+			if (W.Role >= 0)
+			{
+				// In a scene the arms move from one pose to the next instead of jumping.
+				W.Rest[k] = FVector3f(FMath::VInterpTo(FVector(W.Rest[k]), FVector(RestArm, RestElbow, RestIn), Dt, 5.f));
+				RestArm = W.Rest[k].X; RestElbow = W.Rest[k].Y; RestIn = W.Rest[k].Z;
+			}
 			Arm = FMath::Lerp(RestArm, Arm, Move); Elbow = FMath::Lerp(RestElbow, Elbow, Move); In = RestIn * Idle;
 			const FQuat Upper = Chest * FRotator(Arm, 0.f, -Out * Side).Quaternion();
 			const FQuat Lower = Upper * FRotator(0.f, -In * Side, 0.f).Quaternion() * FRotator(Elbow, 0.f, 0.f).Quaternion();
@@ -1548,17 +1641,21 @@ void AStormWorld::UpdateCrowd(float Dt, float InS, float InLat, float InSpeed)
 		}
 	}
 	if (First != INDEX_NONE) CrowdPeak = FMath::Max(CrowdPeak, bFree ? CrowdShown : Last - First + 1);
-	for (int32 k = 0; k < 18; ++k)
+	for (int32 k = 0; k < 22; ++k)
 	{
 		UInstancedStaticMeshComponent* C = Groups[Person0 + k];
 		if (!C) continue;
-		C->BatchUpdateInstancesTransforms(0, Where[k], true, true, true);
-		C->SetCustomData(0, Where[k].Num() - 1, Poses[k], true);
+		// Whoever has gone leaves at once.
+		for (int32 i = 0; i < Whose[k].Num(); ++i) if (Whose[k][i] != INDEX_NONE && SeenOn[k][i] != CrowdFrame) { Whose[k][i] = INDEX_NONE; Stands[k][i] = Nowhere; bSend[k] = true; }
+		if (!bSend[k]) continue;
+		C->BatchUpdateInstancesTransforms(0, Stands[k], true, true, true);
+		C->SetCustomData(0, Stands[k].Num() - 1, Poses[k], true);
 	}
 }
 
 void AStormWorld::UpdateDust(float Dt, const FVector& Cam, float Storm)
 {
+	STORM_COST("UpdateDust");
 	if (!bBuilt) return;
 	const FVector Wind(2300.f, 1500.f, -60.f);
 	const FQuat Q = Wind.ToOrientationQuat();
@@ -1676,6 +1773,7 @@ void AStormWorld::Take(FPickup& X, bool bGot)
 
 void AStormWorld::UpdatePickups(float Dt, float BikeS)
 {
+	STORM_COST("UpdatePickups");
 	HornTime = FMath::Max(0.f, HornTime - Dt);
 	PickupClock += Dt;
 	for (const FPickup& X : Pickups)
@@ -1861,6 +1959,7 @@ void AStormWorld::BuildAir()
 
 void AStormWorld::UpdateWeather(float Dt, const FVector& Cam, float S)
 {
+	STORM_COST("UpdateWeather");
 	if (AirMat.Num() < 4) return;
 	const bool bIndoors = ZoneAt(S) == EZone::Hall;
 	const float Rain = WeatherAt(S, EWeather::Rain), Snow = WeatherAt(S, EWeather::Snow);
@@ -1897,11 +1996,12 @@ void AStormWorld::UpdateWeather(float Dt, const FVector& Cam, float S)
 
 void AStormWorld::SetStorm(float A, float Time)
 {
+	STORM_COST("SetStorm");
 	FMood M = IsFree() ? Mood : Job().Mood;
 	// Dust in the air, but not a brown filter over everything: the haze and the sun keep only part of their colour until the storm comes.
 	auto Clean = [](const FLinearColor& C, float Much, const FLinearColor& Cool) { return FMath::Lerp(C, Cool * C.GetLuminance(), Much); };
-	M.Haze = Clean(M.Haze, 0.42f, FLinearColor(.94f, 1.f, 1.12f));
-	M.SunColor = Clean(M.SunColor, 0.22f, FLinearColor(1.05f, 1.f, .93f));
+	M.Haze = Clean(M.Haze, 0.60f, FLinearColor(.95f, 1.f, 1.10f));
+	M.SunColor = Clean(M.SunColor, 0.48f, FLinearColor(1.06f, 1.f, .90f));
 	M.Tint = FMath::Lerp(M.Tint, FLinearColor(1.f, 1.f, 1.f), 0.6f);
 	M.Sky *= 1.18f;
 	const float Gust = 0.5f + 0.5f * FMath::Sin(Time * 0.7f) * FMath::Sin(Time * 0.31f + 1.f);

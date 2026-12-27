@@ -67,7 +67,7 @@ void AStormWorld::SetHour(float H)
 		bWas = bOn;
 		const TArray<FStaticMaterial>& Slots = Groups[G]->GetStaticMesh()->GetStaticMaterials();
 		const FLinearColor None(0, 0, 0);
-		for (int32 m = 0; m < Slots.Num(); ++m) Groups[G]->SetMaterial(m, PartMaterial(this, Slots[m].MaterialSlotName, &None, bOn));
+		for (int32 m = 0; m < Slots.Num(); ++m) Groups[G]->SetMaterial(m, Slots[m].MaterialSlotName == TEXT("Pane") ? PaneMaterial(this, bOn) : PartMaterial(this, Slots[m].MaterialSlotName, &None, bOn));
 	};
 	Light(ShopDusk, Dark > 0.25f, bShopsLit);
 	Light(WindowDusk, Dark > 0.55f, bRoomsLit);

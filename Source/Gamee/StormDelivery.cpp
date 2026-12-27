@@ -214,7 +214,7 @@ const TArray<FDelivery>& FDelivery::All()
 			D.Goals = { { EGoal::Clean, 1.f }, { EGoal::Score, 8000.f }, { EGoal::Ducks, 2.f } };
 			D.Jumps = { {2, 34000.f, 0.f, 560.f}, {7, 12500.f, 0.f, 1500.f} };
 			D.Front = 999.f; D.SecondWall = 999.f; D.Fragile = 1.3f; D.TruckGap = 6900.f; D.ClutterGap = 0.93f; D.Target = 167.f;
-			D.Wall = 2130.f; D.WallBack = 10000.f;
+			D.Wall = 2085.f; D.WallBack = 10000.f;
 			FMood& M = D.Mood;
 			M.SunPitch = -14.f; M.SunYaw = 20.f; M.Sun = 6.5f; M.SunColor = FLinearColor(1.f, .74f, .50f); M.Haze = FLinearColor(.44f, .30f, .20f); M.Tint = FLinearColor(1.f, .95f, .90f); M.StormHaze = FLinearColor(.50f, .19f, .06f); M.LitWindows = .25f;
 			D.Lay(); A.Add(D);
@@ -327,6 +327,12 @@ UStormSave* UStormSave::LoadFrom(const FString& Slot)
 		// The roads were laid again, from short and easy to long and hard. Stars, bonuses and money stay.
 		for (FBestRide& B : S->Best) { B.Time = 0.f; B.Score = 0; }
 		S->Version = 3;
+	}
+	if (S->Version < 4)
+	{
+		// The story is a new one, so it is told again. Only the streets that woke up stay awake.
+		S->Told &= 1 << 20;
+		S->Version = 4;
 	}
 	for (int32 k = 0; k < FGarage::Looks; ++k)
 	{

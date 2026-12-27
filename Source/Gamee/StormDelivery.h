@@ -132,6 +132,10 @@ public:
 	UPROPERTY() int32 Music = 8;
 	/** Parts of the story already seen: ten scenes before the deliveries, ten after, and the ending at 20. */
 	UPROPERTY() int32 Told = 0;
+	/** Pages of Eli's notebook read, one bit each, and what was chosen in the story: two bits for each of choices 1 to 3, 1 or 2 for the first or second way.
+	    Told also has 21 for the film of the night the light went out, and 22 for the ending with Eli in it. */
+	UPROPERTY() int32 Pages = 0;
+	UPROPERTY() int32 Choices = 0;
 	/** Time of day in free ride. */
 	UPROPERTY() float Hour = 15.5f;
 	/** Machine last chosen: 0 the sidecar, 1 the sport bike. */

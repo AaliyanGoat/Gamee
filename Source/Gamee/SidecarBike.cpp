@@ -17,18 +17,24 @@ namespace
 	constexpr float RayUp = 20.f, RayLen = 78.f, WheelR = 32.f;
 	// Four symmetric contact points keep the three-wheeler stable; the visible wheels ride on top.
 	const FVector Corners[4] = { {78, -52, 0}, {78, 52, 0}, {-72, -52, 0}, {-72, 52, 0} };
+	/** Damping of K per second as a push that comes out the same at any frame rate, and the matching way to ease a number. */
+	float Even(float K, float Dt) { return (1.f - FMath::Exp(-K * Dt)) / FMath::Max(Dt, 0.0001f); }
+	float Ease(float Now, float Want, float Dt, float K) { return Want + (Now - Want) * FMath::Exp(-K * Dt); }
 	const FVector CarCorners[4] = { {106, -60, 0}, {106, 60, 0}, {-106, -60, 0}, {-106, 60, 0} };
 }
 
 const FBikeSpec& FBikeSpec::Get(int32 i)
 {
-	static const FBikeSpec All[Count] = {
+	static const TArray<FBikeSpec> All = [] { TArray<FBikeSpec> A = {
 		{ TEXT("SIDECAR"), TEXT("Steady and kind to the cargo"), 2750.f, 950.f, 1500.f, 8.f, 1.9f, 0.72f, 0.f, 1.f, 1.f, 1.f, 1.f, TEXT("SM_BikeBody"), TEXT("SM_BikeFork"), TEXT("SM_Wheel"), false, true },
-		{ TEXT("SPORT BIKE"), TEXT("Faster, sharper, less time allowed"), 3700.f, 1450.f, 2100.f, 11.f, 2.3f, 1.05f, 30.f, 1.15f, 0.82f, 1.35f, 1.f, TEXT("SM_SportBody"), TEXT("SM_SportFork"), TEXT("SM_SportWheel"), true, false },
-		{ TEXT("SCRAMBLER"), TEXT("Holds on in rain and snow, easy on the cargo"), 3150.f, 1250.f, 1800.f, 10.f, 2.35f, 0.95f, 25.f, 0.85f, 0.90f, 1.15f, 0.35f, TEXT("SM_ScramBody"), TEXT("SM_ScramFork"), TEXT("SM_ScramWheel"), false, false },
-		{ TEXT("STREAMLINER"), TEXT("The fastest thing in the city, slow to turn"), 4050.f, 1350.f, 1950.f, 10.f, 1.95f, 0.86f, 27.f, 1.2f, 0.75f, 1.55f, 1.1f, TEXT("SM_StreamBody"), TEXT("SM_SportFork"), TEXT("SM_StreamWheel"), true, false },
-		{ TEXT("DELIVERY CAR"), TEXT("Strong and steady, 30% more pay, no tricks"), 2950.f, 950.f, 1600.f, 9.f, 1.75f, 0.68f, -2.6f, 0.6f, 1.f, 0.72f, 0.55f, TEXT("SM_CarBody"), nullptr, TEXT("SM_CarWheel"), false, false,
+		{ TEXT("SPORT BIKE"), TEXT("Faster, sharper, less time allowed"), 3700.f, 1450.f, 2100.f, 11.f, 2.3f, 1.05f, 30.f, 1.15f, 0.82f, 1.f, 1.f, TEXT("SM_SportBody"), TEXT("SM_SportFork"), TEXT("SM_SportWheel"), true, false },
+		{ TEXT("SCRAMBLER"), TEXT("Holds on in rain and snow, easy on the cargo"), 3150.f, 1250.f, 1800.f, 10.f, 2.35f, 0.95f, 25.f, 0.85f, 0.90f, 1.12f, 0.35f, TEXT("SM_ScramBody"), TEXT("SM_ScramFork"), TEXT("SM_ScramWheel"), false, false },
+		{ TEXT("STREAMLINER"), TEXT("The fastest thing in the city, slow to turn"), 4050.f, 1350.f, 1950.f, 10.f, 1.95f, 0.86f, 27.f, 1.2f, 0.75f, 1.10f, 1.1f, TEXT("SM_StreamBody"), TEXT("SM_SportFork"), TEXT("SM_StreamWheel"), true, false },
+		{ TEXT("DELIVERY CAR"), TEXT("Strong and steady, 30% more pay, no tricks"), 2950.f, 950.f, 1600.f, 9.f, 1.75f, 0.68f, -2.6f, 0.6f, 1.f, 1.f, 0.55f, TEXT("SM_CarBody"), nullptr, TEXT("SM_CarWheel"), false, false,
 			true, 0.6f, 0.4f, 1.3f, 75.f, 150.f, 900.f } };
+		const float Land[Count] = { 1.f, 1.15f, 0.6f, 1.2f, 0.8f }, Kick[Count] = { 0.10f, 0.22f, 0.26f, 0.16f, 0.05f };
+		for (int32 k = 0; k < Count; ++k) { A[k].Land = Land[k]; A[k].Kick = Kick[k]; }
+		return A; }();
 	return All[FMath::Clamp(i, 0, Count - 1)];
 }
 
@@ -141,7 +147,7 @@ void ASidecarBike::BuildVisuals()
 	TailLight->bUseInverseSquaredFalloff = false;
 	TailLight->SetIntensity(1.f);
 	TailLight->SetLightColor(FLinearColor(1, .05f, .02f));
-	TailLight->SetAttenuationRadius(320.f);
+	TailLight->SetAttenuationRadius(135.f); // short of the rider, whom it would shine through
 	TailLight->SetCastShadows(false);
 	TailLight->RegisterComponent();
 }
@@ -281,12 +287,19 @@ float ASidecarBike::Bump(const FVector& At) const
 	return Rough * (1.7f * FMath::Sin(X * 0.0113f + 1.7f * FMath::Sin(Y * 0.0071f)) * FMath::Sin(Y * 0.0127f + 1.3f * FMath::Sin(X * 0.0059f)) + 0.55f * Slow * FMath::Sin(X * 0.093f) * FMath::Sin(Y * 0.107f));
 }
 
+float ASidecarBike::Holds() const { return 1650.f * FMath::Clamp(Grip / 8.5f, 1.02f, 1.3f) * FMath::Lerp(0.6f, 1.f, GripScale); }
+float ASidecarBike::Bite(float Speed) const { return 1.08f * Holds() / FMath::Max(FMath::Abs(Speed), 500.f); }
+
 void ASidecarBike::Drive(float Dt)
 {
+	STORM_COST("Drive");
 	if (!Chassis->IsSimulatingPhysics()) return;
 	const FTransform X = Chassis->GetComponentTransform();
 	const FVector Up = X.GetUnitAxis(EAxis::Z), Vel = Chassis->GetPhysicsLinearVelocity();
-	const float MassKg = Spec().Kg, Spring = MassKg * 980.f / 4.f / 11.f, Damper = 2.f * FMath::Sqrt(Spring * MassKg / 4.f) * 0.55f;
+	const FBikeSpec& Me = Spec();
+	// Each corner carries a quarter of the weight and settles 11 cm. Stiffness and damping are per kilogram.
+	const float MassKg = Me.Kg, Stiff = 980.f / 11.f, Damp = 2.f * FMath::Sqrt(Stiff) * 0.55f;
+	float Held = 0.f;
 
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(BikeWheel), false, this);
 	FVector Normal = FVector::ZeroVector;
@@ -301,21 +314,27 @@ void ASidecarBike::Drive(float Dt)
 		const float PointVel = FVector::DotProduct(Chassis->GetPhysicsLinearVelocityAtPoint(A), H.ImpactNormal), Deep = RayLen - H.Distance + Bump(H.ImpactPoint);
 		// Gives easily going down, stiffens near the end of its travel, and comes back up slowly instead of bouncing.
 		const float Stop = FMath::Max(Deep - 24.f, 0.f);
-		const float F = FMath::Clamp(Spring * (Deep + Stop * Stop * 0.05f) - Damper * PointVel * (PointVel < 0.f ? 0.85f : 1.35f), 0.f, Spring * 60.f);
-		Chassis->AddForceAtLocation(H.ImpactNormal * F, A);
+		// Worked out for the end of this step instead of its start, so the springs feel the same at 30 frames a second as at 120.
+		const float After = (PointVel + Dt * (Stiff * (Deep + Stop * Stop * 0.05f) - 980.f)) / (1.f + Dt * Damp * (PointVel < 0.f ? 0.85f : 1.35f) + Dt * Dt * Stiff * (1.f + Stop * 0.1f));
+		const float Lift = FMath::Clamp((After - PointVel) / Dt + 980.f, 0.f, Stiff * 60.f);
+		Held += Lift / (4.f * 980.f);
+		Chassis->AddForceAtLocation(H.ImpactNormal * Lift * MassKg * 0.25f, A);
 	}
 
 	const FVector AngVel = Chassis->GetPhysicsAngularVelocityInRadians();
 	CrashWait = FMath::Max(0.f, CrashWait - Dt);
 	Stun = FMath::Max(0.f, Stun - Dt);
 	Settle = FMath::Max(0.f, Settle - Dt);
-	Jolt = FMath::FInterpTo(Jolt, 0.f, Dt, 4.f);
+	Jolt = Ease(Jolt, 0.f, Dt, 4.f);
+	Press = Ease(Press, FMath::Clamp(Held, 0.35f, 1.2f), Dt, 14.f);
 	// Bent forks drag to one side and shimmy; a sick engine drops out for a moment now and then.
 	const float Bad = Ruin(), Hold = Stun > 0.f ? 0.12f : 1.f;
 	const float Fault = Bad * (Bent * 0.16f + 0.07f * FMath::Sin(Clock * 9.f)) * FMath::Clamp(ForwardSpeed / 1200.f, 0.f, 1.f);
 	float Gas = Stun > 0.f || (Bad > 0.6f && FMath::Fmod(Clock, 2.3f) < 0.28f) ? 0.f : 1.f;
 	if (Settle > 0.f && !RoadDir.IsNearlyZero()) Gas *= FMath::Clamp((float)FVector::DotProduct(X.GetUnitAxis(EAxis::X), RoadDir) * 1.6f - 0.6f, 0.f, 1.f);
-	SteerSmooth = FMath::FInterpTo(SteerSmooth, FMath::Clamp(Steer * Hold + Fault, -1.f, 1.f), Dt, 7.f);
+	// The bars go over a little slower at speed, and come back, or across to the other side, quicker than they went.
+	const float Bars = FMath::Clamp(Steer * Hold + Fault, -1.f, 1.f);
+	SteerSmooth = Ease(SteerSmooth, Bars, Dt, Bars * SteerSmooth < 0.f || FMath::Abs(Bars) < FMath::Abs(SteerSmooth) ? 10.f : FMath::Lerp(8.5f, 6.5f, FMath::Clamp(ForwardSpeed / 2600.f, 0.f, 1.f)));
 	ForwardSpeed = FVector::DotProduct(Vel, X.GetUnitAxis(EAxis::X));
 
 	if (Grounded >= 2)
@@ -323,7 +342,7 @@ void ASidecarBike::Drive(float Dt)
 		if (AirTime > 0.12f)
 		{
 			// Down on the springs, and a hard landing scrubs off a little speed.
-			const float Fall = FMath::Max(0.f, -FallSpeed);
+			const float Fall = FMath::Max(0.f, -FallSpeed) * Me.Land;
 			SunkSpeed -= Fall * 0.16f;
 			NoseSpeed -= Fall * 0.03f;
 			if (Fall > 500.f) { Jolt = FMath::Max(Jolt, FMath::Min((Fall - 500.f) / 1100.f, 0.55f)); Chassis->AddImpulse(-Vel.GetSafeNormal2D() * FMath::Min((Fall - 500.f) * 0.14f, 160.f), NAME_None, true); }
@@ -337,7 +356,7 @@ void ASidecarBike::Drive(float Dt)
 		const float SideSpeed = FVector::DotProduct(Vel, Side), Frac = FMath::Clamp(FMath::Abs(ForwardSpeed) / TopSpeed, 0.f, 1.f);
 
 		Slide = SideSpeed;
-		const float Top = TopSpeed * (1.f + 0.28f * Boost) * (1.f + 0.07f * Tucked) * (1.f - 0.26f * Bad);
+		const float Top = TopSpeed * (1.f + 0.28f * Boost) * (1.f + 0.07f * Tucked) * (1.f + 0.08f * Draft) * (1.f - 0.26f * Bad);
 		float Push = Gas * FMath::Max(Throttle, Boost) * Acceleration * (1.f - 0.22f * Bad) * (1.f + 1.1f * Boost) * (1.f - FMath::Pow(FMath::Clamp(FMath::Abs(ForwardSpeed) / Top, 0.f, 1.f), 2.5f));
 		// Low gears pull harder, and there is a breath between one and the next.
 		const int32 Now = Gear();
@@ -346,27 +365,38 @@ void ASidecarBike::Drive(float Dt)
 		ShiftWait = FMath::Max(0.f, ShiftWait - Dt);
 		Push *= (1.16f - 0.05f * Now) * (ShiftWait > 0.f ? 0.3f : 1.f);
 		if (Brake > 0.f) Push -= Brake * (ForwardSpeed > 40.f ? Braking : ForwardSpeed > -600.f ? 550.f : 0.f);
-		if (bHandbrake) Push -= FMath::Clamp(ForwardSpeed * 4.f, -700.f, 700.f);
+		// Straight on, the locked wheel is a brake. Thrown sideways it slides round and keeps most of its speed.
+		if (bHandbrake) Push -= FMath::Clamp(ForwardSpeed * 4.f, -700.f, 700.f) * (1.f - 0.5f * FMath::Clamp(FMath::Abs(SideSpeed) / 500.f, 0.f, 1.f));
+		// Nothing pushes against the wind behind a lorry, and water drags at the wheels.
+		Push += 130.f * Draft - Puddle * 0.09f * ForwardSpeed;
 		Push -= ForwardSpeed * (Throttle > 0.f ? 0.02f : 0.25f);
 		// Hold still on slopes when nobody is on the throttle.
 		if (Throttle + Brake == 0.f && FMath::Abs(ForwardSpeed) < 60.f) Push -= ForwardSpeed * 6.f;
 
 		// A tyre has only so much to give, shared between pulling, stopping and holding sideways. Ask for more and it lets
 		// go: it still holds, but less, until the slide has nearly stopped.
-		const float Most = 1650.f * FMath::Clamp(Grip / 8.5f, 0.95f, 1.3f) * FMath::Lerp(0.6f, 1.f, GripScale), Spent = FMath::Clamp(Push * 0.55f, -0.8f * Most, 0.8f * Most);
-		const float Room = FMath::Sqrt(Most * Most - Spent * Spent), Asked = -SideSpeed * (bHandbrake ? DriftGrip : Grip) * GripScale, Over = FMath::Abs(Asked) / Room;
-		Skid = FMath::FInterpTo(Skid, FMath::Clamp(FMath::Max((Over - 1.f) / 0.9f, (FMath::Abs(SideSpeed) - 260.f) / 700.f), 0.f, 1.f), Dt, Over > 1.f ? 14.f : 5.f);
+		const float Most = Holds() * Press, Spent = FMath::Clamp(Push * 0.55f, -0.8f * Most, 0.8f * Most);
+		const float Room = FMath::Sqrt(Most * Most - Spent * Spent), Asked = -SideSpeed * Even((bHandbrake ? DriftGrip : Grip * (1.f - Me.Kick * FMath::Max(Boost, Now <= 2 ? Throttle * 0.6f : 0.f))) * GripScale, Dt), Over = FMath::Abs(Asked) / Room;
+		Skid = Ease(Skid, FMath::Clamp(FMath::Max((Over - 1.f) / 0.9f, (FMath::Abs(SideSpeed) - 260.f) / 700.f), 0.f, 1.f), Dt, Over > 1.f ? 14.f : 5.f);
 		const float Lateral = FMath::Clamp(Asked, -Room, Room) * (1.f - 0.16f * FMath::Clamp(Over - 1.f, 0.f, 1.f));
 		// Weight goes to the front wheel under braking, which bites and turns in, and off it when pulling hard.
-		Weight = FMath::FInterpTo(Weight, FMath::Clamp(Push / 980.f, -1.6f, 1.6f), Dt, 8.f);
+		Weight = Ease(Weight, FMath::Clamp(Push / 980.f, -1.6f, 1.6f), Dt, 8.f);
 		Chassis->AddForce((Fwd * Push + Side * Lateral + WindPush * (1.f - 0.5f * Tucked)) * MassKg);
 
-		const float Turn = SteerSmooth * FMath::Clamp(ForwardSpeed / 500.f, -1.f, 1.f) * FMath::Lerp(LowSpeedTurn, HighSpeedTurn, FMath::Sqrt(Frac)) * (bHandbrake ? 1.45f : 1.f) * (1.f - 0.35f * Tucked) * (1.f - 0.10f * Weight)
+		// The front tyre can only pull the nose round as hard as it holds. Past that it runs a little wide instead of spinning the
+		// machine: braking presses it down and tightens the line, pulling hard lightens it.
+		const float Pull = (bHandbrake ? 1.7f : 1.f) * Bite(ForwardSpeed) * Press * (1.f - 0.14f * Weight)
+			// It darts in while the tyres are fresh and settles as they load up.
+			* FMath::Lerp(1.42f, 0.95f, FMath::Clamp(FMath::Abs(SideSpeed) / 220.f, 0.f, 1.f));
+		const float Wish = SteerSmooth * FMath::Clamp(ForwardSpeed / 500.f, -1.f, 1.f) * FMath::Lerp(LowSpeedTurn, HighSpeedTurn, FMath::Sqrt(Frac)) * (bHandbrake ? 1.45f : 1.f) * (1.f - 0.35f * Tucked) * (1.f - 0.12f * Weight)
+			// A long slide hangs at about forty-five degrees instead of going right round. At walking pace it still turns on the spot.
+			* (bHandbrake && SteerSmooth * SideSpeed < 0.f ? 1.f - FMath::SmoothStep(0.5f, 0.95f, FMath::Abs(FMath::Atan2(SideSpeed, FMath::Max(ForwardSpeed, 1.f)))) * FMath::Clamp((Vel.Size2D() - 600.f) / 500.f, 0.f, 1.f) : 1.f);
+		const float Turn = FMath::Clamp(Wish, -Pull, Pull)
 			// The front wheel trails, so a sliding machine swings back into line by itself unless the back is held loose.
 			+ (bHandbrake || ForwardSpeed < 500.f ? 0.f : FMath::Clamp(FMath::Atan2(SideSpeed, ForwardSpeed), -0.6f, 0.6f) * 1.3f);
 		const FVector Tumble = AngVel - Normal * FVector::DotProduct(AngVel, Normal);
-		Chassis->AddTorqueInRadians((FVector::CrossProduct(Up, Normal) * 26.f - Tumble * 5.f) * (Stun > 0.f ? 0.45f : 1.f), NAME_None, true);
-		Chassis->AddTorqueInRadians(Normal * (Turn - FVector::DotProduct(AngVel, Normal)) * (Stun > 0.f ? 3.f : 9.f), NAME_None, true);
+		Chassis->AddTorqueInRadians((FVector::CrossProduct(Up, Normal) * 26.f - Tumble * Even(5.f, Dt)) * (Stun > 0.f ? 0.45f : 1.f), NAME_None, true);
+		Chassis->AddTorqueInRadians(Normal * (Turn - FVector::DotProduct(AngVel, Normal)) * Even(Stun > 0.f ? 3.f : 9.f, Dt), NAME_None, true);
 		if (Settle > 0.f && !RoadDir.IsNearlyZero())
 		{
 			// The rider wrestles it straight: swing round to the road, and shed speed that runs across it.
@@ -381,14 +411,18 @@ void ASidecarBike::Drive(float Dt)
 		AirTime += Dt;
 		FallSpeed = Vel.Z;
 		Skid = Weight = 0.f;
-		// Level out gently in the air so landings are survivable.
-		const FVector Fix = FVector::CrossProduct(Up, FVector::UpVector);
-		Chassis->AddTorqueInRadians(Fix * 14.f - AngVel * 3.5f + FVector::UpVector * SteerSmooth * 1.2f, NAME_None, true);
+		// The nose follows the curve of the jump, a little up on the way up and a little down on the way down. Throttle lifts
+		// it and the brake drops it, as the turning wheels do on a real one.
+		const FVector Ahead = X.GetUnitAxis(EAxis::X).GetSafeNormal2D();
+		const float Pitch = FMath::Clamp(FMath::Atan2((float)Vel.Z, FMath::Max((float)Vel.Size2D(), 600.f)) * 0.5f, -0.13f, 0.16f) + 0.07f * (Throttle - Brake);
+		const FVector Fix = FVector::CrossProduct(Up, FVector::UpVector * FMath::Cos(Pitch) - Ahead * FMath::Sin(Pitch));
+		Chassis->AddTorqueInRadians(Fix * 14.f - AngVel * Even(3.5f, Dt) + FVector::UpVector * SteerSmooth * 1.2f, NAME_None, true);
 	}
 }
 
 void ASidecarBike::Animate(float Dt)
 {
+	STORM_COST("Animate");
 	WheelSpin = FMath::Fmod(WheelSpin - FMath::RadiansToDegrees(ForwardSpeed * Dt / WheelR), 360.f);
 	const FTransform X = GetActorTransform();
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(BikeWheelVisual), false, this);
@@ -493,6 +527,7 @@ void ASidecarBike::SeatRider()
 
 void ASidecarBike::MoveCamera(float Dt)
 {
+	STORM_COST("MoveCamera");
 	const FVector Pos = GetActorLocation(), Vel = GetVelocity();
 	FVector Want = GetActorForwardVector();
 	if (Vel.Size2D() > 400.f && ForwardSpeed > 0.f) Want = FMath::Lerp(Want, Vel.GetSafeNormal(), 0.45f);

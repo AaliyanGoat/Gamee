@@ -291,6 +291,7 @@ float AStormWorld::Nearest(const FVector& Pos, float& OutLat) const
 
 void AStormWorld::TrackBike(const FVector& Pos, const FVector& Vel, const FVector& Fwd)
 {
+	STORM_COST("TrackBike");
 	RiderAt = Pos;
 	RiderFwd = Fwd.GetSafeNormal2D();
 	for (int32 k = 0; k < Streets.Num(); ++k)
@@ -664,6 +665,7 @@ void AStormWorld::OnLap(const FLap& Lap, float U, FVector& P, FVector& Fwd, floa
 
 void AStormWorld::UpdateLaps(float Dt)
 {
+	STORM_COST("UpdateLaps");
 	TArray<FTransform> X[4], W[2];
 	for (int32 i = 0; i < Trucks.Num(); ++i)
 	{
@@ -765,7 +767,7 @@ void AStormWorld::BuildFreeCrowd()
 		}
 	}
 	const FTransform Nowhere(FQuat::Identity, FVector(0, 0, -100000.f), FVector(0.001f));
-	for (int32 G = Person0; G <= PersonTiny5; ++G) Pending[G].Init(Nowhere, CrowdPool / 6);
+	for (int32 G = Person0; G <= PersonEli; ++G) Pending[G].Init(Nowhere, G >= PersonNell ? 1 : CrowdPool / 6);
 	for (int32 k = 0; k < 6; ++k)
 	{
 		Bodies[k].Reset();
@@ -881,8 +883,7 @@ void AStormWorld::MoveGoal(const FVector* At)
 
 void AStormWorld::UpdateFinds(float Dt)
 {
-	HornTime = FMath::Max(0.f, HornTime - Dt);
-	PickupClock += Dt;
+	STORM_COST("UpdateFinds");
 	for (FFind& X : Finds)
 	{
 		if (X.Back > 0.f && (X.Back -= Dt) <= 0.f) ShowFind(X, true);

@@ -5,6 +5,9 @@
 #include "AudioMixerBlueprintLibrary.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Camera/CameraActor.h"
+#include "Components/BoxComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/OverlapResult.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -79,6 +82,7 @@ void AStormGameMode::Sound(const TCHAR* Name, float Volume, float Pitch)
 
 void AStormGameMode::Restart()
 {
+	ClosePage();
 	State = ERunState::Ready;
 	Front = World->Job().Front;
 	SecondWall = World->Job().SecondWall;
@@ -172,6 +176,7 @@ void AStormGameMode::Damage(float Amount)
 void AStormGameMode::Finish(ERunState Result, const FString& Why)
 {
 	if (State == ERunState::Won || State == ERunState::Lost || bIntro) return;
+	ClosePage();
 	State = Result;
 	StateTime = 0.f;
 	SetFocus(false);
@@ -224,6 +229,7 @@ void AStormGameMode::Recover(bool bPenalty)
 
 void AStormGameMode::UpdateBike(float Dt)
 {
+	STORM_COST("UpdateBike");
 	ScrapeWait = FMath::Max(0.f, ScrapeWait - Dt);
 	WarnAge += Dt;
 	ZoneAge += Dt;
@@ -348,13 +354,15 @@ void AStormGameMode::UpdateTricks(float Dt)
 {
 	const bool bPress = bWantTrick && !bTrickWas;
 	bTrickWas = bWantTrick;
+	TrickAsked = bPress ? 0.f : TrickAsked + Dt;
 	AirClock = Bike->IsAirborne() ? AirClock + Dt : 0.f;
 	if (Bike->Spec().bCar) return;
 	if (AirClock <= 0.f || State != ERunState::Riding) { if (!Bike->IsAirborne()) Bike->Trick = ETrick::None; Bike->TrickPose = 0.f; return; }
 	if (Bike->Trick == ETrick::None)
 	{
-		// Pressed in the air, not held over from a slide.
-		if (!bPress || Bike->IsTipped()) return;
+		// Pressed in the air, or in the last moment before take-off, but not held over from a slide.
+		if (TrickAsked > 0.28f || !bWantTrick || Bike->IsTipped()) return;
+		TrickAsked = 9.f;
 		Bike->Trick = bWantFlip ? ETrick::Flip : WantSide < -0.4f ? ETrick::WhipLeft : WantSide > 0.4f ? ETrick::WhipRight : ETrick::Superman;
 		Bike->TrickPose = 0.f;
 		bTrickFull = false;
@@ -405,6 +413,7 @@ bool AStormGameMode::LandTrick(float Air)
 
 void AStormGameMode::UpdateDangers(float Dt)
 {
+	STORM_COST("UpdateDangers");
 	// Beams at head height.
 	for (const float At : World->Lows)
 	{
@@ -504,14 +513,21 @@ void AStormGameMode::SetMusic()
 	}
 	Audio->Drive = Drive;
 	Audio->Tense = Tense;
-	Audio->MusicLevel = bIntro ? 0.f : FMath::Square(Save->Music / 8.f);
+	// Eli's song is in another key, so the riding music makes way for it.
+	Audio->MusicLevel = bIntro || bScene ? 0.f : FMath::Square(Save->Music / 8.f) * (PageNow != INDEX_NONE ? 0.06f : 1.f);
+	Audio->Quiet = bScene || bEnding;
 }
 
 void AStormGameMode::UpdateRiding(float Dt)
 {
+	STORM_COST("UpdateRiding");
 	const EZone Zone = World->ZoneAt(S);
 	Bike->GripScale = 1.f - (0.16f * World->RainNow + 0.30f * World->SnowNow) * Bike->Spec().Weather * FGarage::WetLoss(Save->Level(EPart::Tyres));
 	const bool bRiding = State == ERunState::Riding;
+	// Standing water, just where it can be seen: less to hold on to, and it drags.
+	Bike->Puddle = bRiding && !Bike->IsAirborne() ? World->PuddleAt(Bike->GetActorLocation(), S) : 0.f;
+	Bike->GripScale *= 1.f - 0.24f * Bike->Puddle * FMath::Min(Bike->Spec().Weather, 1.f);
+	if (Bike->Puddle > 0.35f && Bike->ForwardCms() > 700.f && SkidWait <= 0.f) { SkidWait = 0.05f; World->Splash(Bike->TailAt(), Bike->GetVelocity() * 0.3f, Bike->Puddle); }
 
 	// The wind leans on the rider, hardest in the gusts, and there is no wall to hide behind on the conduit.
 	FVector P, T, R;
@@ -520,6 +536,14 @@ void AStormGameMode::UpdateRiding(float Dt)
 	bGust = bRiding && Gust > 0.35f;
 	GustSide = FMath::Sign(FVector::DotProduct(R, AStormWorld::WindDir()));
 	Bike->WindPush = bRiding && !Bike->IsAirborne() ? R * FMath::Sign(FVector::DotProduct(R, AStormWorld::WindDir())) * Gust * Bike->Spec().Wind * (Zone == EZone::Pipe ? 420.f : 620.f) * FMath::Clamp(Bike->ForwardCms() / 1200.f, 0.f, 1.f) : FVector::ZeroVector;
+	// So does a lorry going by: its nose pushes the air out of the way, its tail pulls it back in.
+	if (bRiding && !Bike->IsAirborne()) for (const FTruck& K : World->Trucks)
+	{
+		const float Along = (K.S - S) * Face / (K.HalfLong() + 220.f), Apart = FMath::Abs(K.Lat - Lat) - K.Wide() - Bike->Spec().Half;
+		if (FMath::Abs(Along) > 1.f || Apart > 220.f) continue;
+		const float Rush = FMath::Clamp(FMath::Abs(Bike->ForwardCms() - K.Dir * K.Speed * Face) / 3000.f, 0.f, 1.2f);
+		Bike->WindPush += R * FMath::Sign(Lat - K.Lat) * FMath::Sin(PI * Along) * (1.f - FMath::Max(Apart, 0.f) / 220.f) * Rush * Rush * 700.f * (K.bCar ? 0.4f : 1.f) * Bike->Spec().Wind;
+	}
 	// A hard knock can hook the bike under a truck's tail. Let it drop back rather than be dragged along.
 	bool bHooked = false;
 	float Pull = 0.f;
@@ -536,12 +560,13 @@ void AStormGameMode::UpdateRiding(float Dt)
 		Cast<UPrimitiveComponent>(Bike->GetRootComponent())->SetPhysicsLinearVelocity(T * Face * (Pull - 750.f));
 		UE_LOG(LogTemp, Display, TEXT("STORM unhook at %.0f m"), S / 100.f);
 	}
-	if (!bRiding) { Bike->Boost = 0.f; bWantBoost = bWantFocus = false; Slipstream = 0.f; SetFocus(false); return; }
+	if (!bRiding) { Bike->Boost = 0.f; bWantBoost = bWantFocus = false; Slipstream = Bike->Draft = Bike->Puddle = 0.f; SetFocus(false); return; }
 
 	// Sliding the back end charges the boost.
 	const bool bDrift = !Bike->IsAirborne() && Bike->SlideCms() > 260.f && Bike->ForwardCms() > 900.f;
-	if (bDrift) { DriftTime += Dt; DriftSum += Dt; Boost = FMath::Min(1.f, Boost + 0.30f * Dt); }
-	else { if (DriftTime > 0.7f && HitCooldown <= 0.f) Award(FString::Printf(TEXT("DRIFT %.1f S"), DriftTime), FMath::RoundToInt(DriftTime * 10.f) * 10); DriftTime = 0.f; }
+	if (bDrift) { DriftTime += Dt; DriftSum += Dt; DriftRest = 0.f; Boost = FMath::Min(1.f, Boost + 0.30f * Dt); }
+	// Swinging from one side to the other is still the same slide.
+	else if ((DriftRest += Dt) > 0.35f || HitCooldown > 0.f) { if (DriftTime > 0.7f && HitCooldown <= 0.f) Award(FString::Printf(TEXT("DRIFT %.1f S"), DriftTime), FMath::RoundToInt(DriftTime * 10.f) * 10); DriftTime = 0.f; }
 
 	// So does sitting in the still air behind a truck that is going your way.
 	bool bBehind = false;
@@ -555,6 +580,7 @@ void AStormGameMode::UpdateRiding(float Dt)
 		if (Was < 0.5f && Slipstream >= 0.5f) Award(TEXT("SLIPSTREAM"), 100);
 	}
 	else Slipstream = 0.f;
+	Bike->Draft = FMath::FInterpTo(Bike->Draft, bBehind ? 1.f : 0.f, Dt, bBehind ? 2.f : 3.5f);
 
 	const float Drain = FGarage::BoostDrain(Save->Level(EPart::Tank));
 	const bool bGo = bWantBoost && (Bike->Boost > 0.f ? Boost > 0.f : Boost > 0.2f);
@@ -588,6 +614,7 @@ void AStormGameMode::SoundHorn()
 
 void AStormGameMode::UpdateMission(float Dt)
 {
+	STORM_COST("UpdateMission");
 	const FDelivery& Job = World->Job();
 	const float Quick = 1.f / Bike->Spec().TargetScale;
 	Grace = FMath::Max(0.f, Grace - Dt);
@@ -669,13 +696,17 @@ void AStormGameMode::UpdateMission(float Dt)
 
 void AStormGameMode::CheckStunts()
 {
+	STORM_COST("CheckStunts");
 	const float Kmh = Bike->SpeedKmh();
 	// Streets are ridden more than once, so what was passed counts again later.
 	if (World->IsFree())
 	{
-		for (FObstacle& O : World->Obstacles) if (FMath::Abs(O.S - S) > 6000.f && O.Radius != 130.f && O.Radius != 95.f) O.bScored = false;
+		// A sixteenth of them each frame: nobody comes back that soon.
+		constexpr int32 Turns = 16;
+		StuntTurn = (StuntTurn + 1) % Turns;
+		for (int32 i = StuntTurn; i < World->Obstacles.Num(); i += Turns) if (FObstacle& O = World->Obstacles[i]; FMath::Abs(O.S - S) > 6000.f && O.Radius != 130.f && O.Radius != 95.f) O.bScored = false;
 		for (const FTruck& K : World->Trucks) if (FMath::Abs(K.S - S) > 6000.f) World->Obstacles[K.FirstObstacle].bScored = false;
-		for (FWalker& W : World->Walkers) if (FMath::Abs(W.S - S) > 6000.f) W.bScored = false;
+		for (int32 i = StuntTurn; i < World->Walkers.Num(); i += Turns) if (FMath::Abs(World->Walkers[i].S - S) > 6000.f) World->Walkers[i].bScored = false;
 	}
 	if (Kmh > 38.f && !Bike->IsAirborne())
 	{
@@ -757,6 +788,8 @@ void AStormGameMode::Tick(float Dt)
 		else StartIntro();
 	}
 
+	static const bool bBench = FParse::Param(FCommandLine::Get(), TEXT("StormBench"));
+	if (bBench) { Bench(Dt); return; }
 	if (bMenuTest) TestMenu();
 	UpdateMenu(Dt);
 	if (GetWorld()->IsPaused()) return;
@@ -766,7 +799,7 @@ void AStormGameMode::Tick(float Dt)
 	ReadInput();
 	Bike->bLookUp = !bScene && (bAtBeacon || State == ERunState::Won);
 	if (bScenes) TestScenes();
-	if (bEnding) UpdateEnding(FApp::GetDeltaTime());
+	if (bEnding) UpdateFilm(FApp::GetDeltaTime());
 	else if (bIntro) UpdateIntro(FApp::GetDeltaTime());
 	else if (bScene) UpdateScene(FApp::GetDeltaTime());
 	else if (bScenes) Bike->SetControls(0.f, 1.f, 0.f, true);
@@ -799,6 +832,7 @@ void AStormGameMode::Tick(float Dt)
 			UpdateGhost();
 		}
 		if (!bIntro) UpdateHints(Dt);
+		if (!bFree && !bIntro) UpdatePage(Dt);
 		if (State != ERunState::Riding) return;
 		if (S > World->BeaconS() - 45000.f && !bSecondWall && !bIntro && World->ZoneAt(S) == EZone::Dam) bSecondWall = true;
 		if (bSecondWall && !bAtBeacon)
@@ -820,9 +854,25 @@ void AStormGameMode::Tick(float Dt)
 			if (bClear && !bIntro) { SafeS = S; SafeFace = Face; }
 		}
 		StuckTime = Bike->IsTipped() ? StuckTime + Dt : 0.f;
-		WedgedTime = Bike->IsPushing() && FMath::Abs(Bike->ForwardCms()) < 80.f ? WedgedTime + Dt : 0.f;
+		// Caught on something: on the throttle, and not half a metre further for it. Rocking back and forth counts too.
+		if (FVector::DistSquared2D(WedgedAt, Bike->GetActorLocation()) > FMath::Square(60.f)) { WedgedAt = Bike->GetActorLocation(); WedgedTime = 0.f; }
+		else if (Bike->IsPushing()) WedgedTime += Dt;
 		if (WreckTime > 0.f || bIntro) StuckTime = WedgedTime = 0.f;
-		if (WedgedTime > 2.5f) { WedgedTime = 0.f; Recover(false); }
+		if (WedgedTime > 2.5f)
+		{
+			if (bAuto)
+			{
+				TArray<FOverlapResult> Near;
+				const UPrimitiveComponent* Body = Cast<UPrimitiveComponent>(Bike->GetRootComponent());
+				FCollisionQueryParams Not(SCENE_QUERY_STAT(Wedged), false, Bike);
+				GetWorld()->OverlapMultiByChannel(Near, Body->GetComponentLocation(), Body->GetComponentQuat(), ECC_PhysicsBody, FCollisionShape::MakeBox(Bike->Spec().bCar ? FVector(170, 90, 45) : FVector(120, 85, 40)), Not);
+				FString Say;
+				for (const FOverlapResult& X : Near) if (X.GetComponent()) { FTransform At = X.GetComponent()->GetComponentTransform(); if (const UInstancedStaticMeshComponent* I = Cast<UInstancedStaticMeshComponent>(X.GetComponent())) { I->GetInstanceTransform(X.ItemIndex, At, true); Say += I->GetStaticMesh() ? I->GetStaticMesh()->GetName() : FString(); } const FVector To = Bike->GetActorTransform().InverseTransformPosition(At.GetLocation()); Say += FString::Printf(TEXT(" %s (%.0f %.0f %.0f x%.1f %.1f %.1f)"), *X.GetComponent()->GetName(), To.X, To.Y, To.Z, At.GetScale3D().X, At.GetScale3D().Y, At.GetScale3D().Z); }
+				UE_LOG(LogTemp, Display, TEXT("STORM wedged at %.0f m, lat %.0f, against%s"), S / 100.f, Lat, *Say);
+			}
+			WedgedTime = 0.f;
+			Recover(false);
+		}
 		if (!bIntro && (Below > 700.f || StuckTime > 2.f)) Recover(true);
 	}
 
@@ -861,8 +911,83 @@ void AStormGameMode::Tick(float Dt)
 
 // ---------------------------------------------------------------- automated playtest
 
+/** The test track: a flat floor in the sky, where every machine does the same things and the numbers are written down. */
+void AStormGameMode::Bench(float Dt)
+{
+	static UBoxComponent* Floor = nullptr;
+	static int32 Kind = -1, Phase = 0;
+	static float T = 0.f, T60 = 0.f, T100 = 0.f, Most = 0.f, Low = 0.f, V0 = 0.f, Turned = 0.f, Slip = 0.f, Held = 0.f, Top = 0.f;
+	static FVector From, Last;
+	UPrimitiveComponent* Solid = Cast<UPrimitiveComponent>(Bike->GetRootComponent());
+	const FVector Start(0.f, 0.f, 90000.f);
+	auto Put = [&](float Up, float Speed)
+	{
+		Bike->SetActorLocationAndRotation(Start + FVector(0, 0, 42.f + Up), FRotator::ZeroRotator, false, nullptr, ETeleportType::ResetPhysics);
+		Solid->SetPhysicsLinearVelocity(FVector(Speed, 0, 0));
+		Solid->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+	};
+	auto Next = [&] { ++Phase; T = Most = Turned = Slip = Held = 0.f; Low = 1e9f; From = Last = Bike->GetActorLocation(); V0 = Bike->ForwardCms(); };
+	if (!Floor)
+	{
+		Floor = NewObject<UBoxComponent>(World, NAME_None, RF_Transient);
+		Floor->SetBoxExtent(FVector(400000.f, 400000.f, 100.f));
+		Floor->SetCollisionProfileName(TEXT("BlockAll"));
+		Floor->SetWorldLocation(Start - FVector(0, 0, 100.f));
+		Floor->RegisterComponent();
+		Bike->OnLanded = [](float, float) {};
+	}
+	if (Kind < 0 || Phase >= 7)
+	{
+		if (++Kind >= FBikeSpec::Count) { FPlatformMisc::RequestExit(false); return; }
+		Bike->SetBike(Kind);
+		Bike->Boost = Bike->Draft = Bike->Puddle = 0.f;
+		Bike->Rough = 0.f; Bike->GripScale = 1.f; Bike->WindPush = FVector::ZeroVector; Bike->RoadDir = FVector::ZeroVector;
+		Put(0.f, 0.f);
+		Phase = -1; Next(); T60 = T100 = 0.f;
+	}
+	T += Dt;
+	const float V = Bike->ForwardCms(), Z = Bike->GetActorLocation().Z - Start.Z, Yaw = FMath::Abs(Solid->GetPhysicsAngularVelocityInRadians().Z);
+	const TCHAR* Name = Bike->Spec().Name;
+	Bike->GripScale = Phase == 6 ? 0.7f : 1.f;
+	switch (Phase)
+	{
+	case 0: // flat out from a stand
+		if (T < 1.f && T60 <= 0.f && Most == 0.f) { Put(0.f, 0.f); Bike->SetControls(0.f, 1.f, 0.f, false); if (T > 0.8f) { T = 0.f; Most = 1.f; } break; }
+		Bike->SetControls(1.f, 0.f, 0.f, false);
+		if (T60 <= 0.f && Bike->SpeedKmh() > 40.f) T60 = T;
+		if (T100 <= 0.f && Bike->SpeedKmh() > 80.f) T100 = T;
+		if (T > 14.f) { Top = V; UE_LOG(LogTemp, Display, TEXT("STORM bench %-12s 0-40 %.2f s  0-80 %.2f s  after 14 s %.0f km/h"), Name, T60, T100, V * 0.036f); Next(); }
+		break;
+	case 1: // stop
+		Bike->SetControls(0.f, 1.f, 0.f, false);
+		if (V < 60.f) { UE_LOG(LogTemp, Display, TEXT("STORM bench %-12s stops from %.0f km/h in %.2f s, %.1f m"), Name, V0 * 0.036f, T, FVector::Dist2D(From, Bike->GetActorLocation()) / 100.f); Put(0.f, Top * 0.8f); Next(); }
+		break;
+	case 2: case 3: case 6: // hold the bars over: dry, dry with the back wheel locked, wet
+		Bike->SetControls(0.8f, 0.f, T < 0.2f ? 0.f : 1.f, Phase == 3);
+		if (T > 0.7f) { Turned += Yaw * Dt; Slip = FMath::Max(Slip, Bike->SlideCms()); if (Bike->SlideCms() > 260.f) Held += Dt; Most += Dt; }
+		if (T > 2.7f)
+		{
+			UE_LOG(LogTemp, Display, TEXT("STORM bench %-12s %s: yaw %.2f rad/s, pull %.2f g, most slide %.0f, sliding %.2f of 2 s, %.0f -> %.0f km/h"), Name, Phase == 2 ? TEXT("corner") : Phase == 3 ? TEXT("handbrake") : TEXT("wet corner"), Turned / Most, Turned / Most * Bike->GetVelocity().Size2D() / 980.f, Slip, Held, Top * 0.8f * 0.036f, Bike->GetVelocity().Size2D() * 0.036f);
+			Put(Phase == 3 ? 200.f : 0.f, Top * 0.8f); Next();
+		}
+		break;
+	case 4: // drop two metres while rolling
+		Bike->SetControls(0.3f, 0.f, 0.f, false);
+		if (T > 0.62f) { Low = FMath::Min(Low, Z); Most = FMath::Max(Most, T > 0.95f ? Z : 0.f); }
+		if (T > 3.f) { UE_LOG(LogTemp, Display, TEXT("STORM bench %-12s landing: rides at %.1f, lowest %.1f, bounces to %.1f, pitch %.2f"), Name, Z, Low, Most, Bike->GetActorRotation().Pitch); Put(0.f, Top * 0.8f); Next(); }
+		break;
+	case 5: // quick left and right
+		Bike->SetControls(0.6f, 0.f, FMath::Fmod(T, 1.2f) < 0.6f ? 1.f : -1.f, false);
+		Most = FMath::Max(Most, FMath::Abs(FRotator::NormalizeAxis(Bike->GetActorRotation().Yaw)));
+		Slip = FMath::Max(Slip, Bike->SlideCms());
+		if (T > 3.6f) { UE_LOG(LogTemp, Display, TEXT("STORM bench %-12s slalom: heading to %.0f deg, most slide %.0f, ends %.0f deg off, side %.1f m"), Name, Most, Slip, FRotator::NormalizeAxis(Bike->GetActorRotation().Yaw), (Bike->GetActorLocation().Y - From.Y) / 100.f); Put(0.f, Top * 0.8f); Next(); }
+		break;
+	}
+}
+
 void AStormGameMode::Autopilot(float Dt)
 {
+	STORM_COST("Autopilot");
 	if (bWatch) { Bike->SetControls(0, 0, 0, true); return; }
 	if (World->IsFree()) { AutoFree(Dt); return; }
 	if (State == ERunState::Ready && StateTime > 0.5f && Needle() > NeedleFrom + 0.05f && Needle() < NeedleTo - 0.05f) SetOff();
@@ -873,7 +998,7 @@ void AStormGameMode::Autopilot(float Dt)
 	// Try each line across the road: simulate the bike really steering onto it, and keep the one that hits least.
 	const float Edge = FMath::Min3(World->HalfWidth(S), World->HalfWidth(S + Speed), World->HalfWidth(S + 4500.f)) - 68.f - Bike->Spec().Half, V = FMath::Max(Speed, 400.f), Look = 500.f + Speed * 0.3f;
 	const float Horizon = FMath::Max(5000.f, V * 1.9f);
-	const float Turn = FMath::Lerp(Bike->LowSpeedTurn, Bike->HighSpeedTurn, FMath::Sqrt(FMath::Clamp(Speed / Bike->TopSpeed, 0.f, 1.f)));
+	const float Turn = FMath::Min(FMath::Lerp(Bike->LowSpeedTurn, Bike->HighSpeedTurn, FMath::Sqrt(FMath::Clamp(Speed / Bike->TopSpeed, 0.f, 1.f))), Bike->Bite(Speed));
 	FVector P0, T0, R0;
 	World->Sample(S, P0, T0, R0);
 	const FVector Nose = Bike->GetActorForwardVector(), Vel = Bike->GetVelocity();
@@ -984,18 +1109,27 @@ void AStormGameMode::Watch()
 		for (int32 i = 0; i < World->Walkers.Num(); ++i)
 			if (World->Walkers[i].HomeS > 2200.f && i % 6 == ShotIndex % 6 && World->Walkers[i].Speed == 0.f && FMath::Abs(World->Walkers[i].HomeLat) < 860.f) { Watched = i; break; }
 	}
+	if (bFaces && ShotIndex >= 12)
+	{
+		// Then Nell, Tomas, Kestrel and Eli, first at rest and then talking.
+		static const int32 Who[4] = { 0, 1, 2, 4 };
+		FWalker& X = World->Walkers[Watched];
+		X.Role = Who[ShotIndex % 4];
+		X.Speaks = ShotIndex >= 16 ? X.Clock + 1.f : 0.f;
+	}
+	const bool bHead = ShotIndex < 6 || ShotIndex >= 12;
 	const FWalker& W = World->Walkers[Watched];
 	FVector P, T, R;
 	World->Sample(W.S, P, T, R);
 	FVector At = P + R * W.Lat + FVector(0, 0, 92.f), From = At - R * 330.f + T * 90.f + FVector(0, 0, 25.f);
 	if (bFaces)
 	{
-		const FVector Ahead = FRotator(0.f, T.Rotation().Yaw + W.Facing + 28.f + (ShotIndex < 6 ? W.Look : 0.f), 0.f).Vector();
-		At.Z = P.Z + (ShotIndex < 6 ? 158.f : 100.f);
-		From = At + Ahead * (ShotIndex < 6 ? 75.f : 95.f);
+		const FVector Ahead = FRotator(0.f, T.Rotation().Yaw + W.Facing + 28.f + (bHead ? W.Look : 0.f), 0.f).Vector();
+		At.Z = P.Z + (bHead ? 158.f : 100.f);
+		From = At + Ahead * (bHead ? 75.f : 95.f);
 	}
 	WatchCam->SetActorLocationAndRotation(From, (At - From).Rotation());
-	if (AutoTime > 6.f && AutoTime >= NextShot && ShotIndex < (bFaces ? 12 : 8))
+	if (AutoTime > 6.f && AutoTime >= NextShot && ShotIndex < (bFaces ? 20 : 8))
 	{
 		NextShot = AutoTime + (bFaces ? 0.6f : 0.14f);
 		UE_LOG(LogTemp, Display, TEXT("STORM watch t=%.2f walker %d s=%.1f gait=%.2f pace=%.0f"), AutoTime, Watched, W.S, W.Gait, W.Pace);
@@ -1020,7 +1154,7 @@ void AStormGameMode::AutoReport(float Dt)
 	MaxKmh = FMath::Max(MaxKmh, Bike->SpeedKmh());
 	if (AutoTime > 8.f)
 	{
-		if (Frames++ == 0) WallStart = FPlatformTime::Seconds();
+		if (Frames++ == 0) { WallStart = FPlatformTime::Seconds(); FStormCost::bOn = FParse::Param(FCommandLine::Get(), TEXT("StormCost")); }
 		else
 		{
 			const float Ms = FApp::GetDeltaTime() * 1000.0;
@@ -1072,6 +1206,11 @@ void AStormGameMode::AutoReport(float Dt)
 		UE_LOG(LogTemp, Display, TEXT("STORM RESULT %s delivery=%d stars=%d time=%.1f glass=%.0f score=%d max=%.0f jumps=%d recoveries=%d honks=%d crowd peak=%d of %d boosts=%d focus=%d horn=%d taken=%d gates=%d/%d wrecks=%d bike=%.0f tricks=%d ducks=%d/%d dodges=%d nears=%d drift=%.1f goals=%d raiders=%d down %d shaken %d rammed ghost=%.1f rival=%.0f wall=%.0f pressure=%.0f pay=%d %s"),
 			State == ERunState::Won ? TEXT("WON") : State == ERunState::Lost ? TEXT("LOST") : TEXT("TIMEOUT"), Delivery + 1, Stars, RunTime, Glass, Score, MaxKmh, Jumps, Recoveries, Honks, World->CrowdPeak, World->Walkers.Num(), Boosts, Focuses, Horns, Taken, Dropped, World->Job().Drops, Wrecks, Bike->Condition, Tricks, Ducks, World->Lows.Num(), Dodges, Nears, DriftSum, GoalsMet, Downed, Shaken, Rammed, BestWay ? GhostGap : 0.f, (S - RivalS) / 100.f, (S - WallS) / 100.f, Pressure, Pay.Total(), *LossReason);
 		UE_LOG(LogTemp, Display, TEXT("STORM frame ms: game %.1f render %.1f gpu %.1f, %d hitches"), SumGame / FMath::Max(Frames, 1), SumRender / FMath::Max(Frames, 1), SumGpu / FMath::Max(Frames, 1), Hitches);
+		if (FStormCost::bOn)
+		{
+			FStormCost::Spent.ValueSort([](double A, double B) { return A > B; });
+			for (const auto& X : FStormCost::Spent) UE_LOG(LogTemp, Display, TEXT("STORM cost %-14s %6.3f ms"), (const TCHAR*)X.Key, X.Value * 1000.0 / FMath::Max(Frames, 1));
+		}
 		UE_LOG(LogTemp, Display, TEXT("STORM fps avg=%.0f worst frame=%.0f ms"), Frames / FMath::Max(FPlatformTime::Seconds() - WallStart, 0.001), WorstMs);
 		FPlatformMisc::RequestExit(false);
 		bAuto = false;
@@ -1088,7 +1227,8 @@ void AStormHUD::Text(const FString& T, float X, float Y, float Size, FLinearColo
 	FCanvasTextItem Item(FVector2D::ZeroVector, FText::FromString(T), Face, C);
 	Item.SlateFontInfo = Font;
 	Item.BlendMode = SE_BLEND_Translucent;
-	Item.EnableShadow(FLinearColor(0, 0, 0, C.A * 0.75f), FVector2D(2.f * U, 2.f * U));
+	// Dark ink on paper needs none.
+	if (C.GetLuminance() > .06f) Item.EnableShadow(FLinearColor(0, 0, 0, C.A * 0.75f), FVector2D(2.f * U, 2.f * U));
 	const FVector2D Extent = FSlateApplication::IsInitialized()
 		? FVector2D(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(T, Font)) : FVector2D::ZeroVector;
 	Canvas->DrawItem(Item, X * U - Extent.X * AlignX, Y * U);
@@ -1195,7 +1335,7 @@ void AStormHUD::DrawHUD()
 	{
 		FLinearColor C = Cream;
 		C.A = FMath::Clamp(FMath::Min(G->ZoneAge * 3.f, (2.6f - G->ZoneAge) * 1.8f), 0.f, 1.f);
-		Text(G->World->PlaceName(G->S), Mid, 205, 64, C, .5f);
+		Text(G->World->PlaceName(G->S), Mid, G->PageNow != INDEX_NONE ? 232 : 205, 64, C, .5f);
 	}
 	if (G->WarnAge < 0.2f && G->State == ERunState::Riding && FMath::Fmod(G->RunTime * 2.4f, 1.f) < 0.75f) Text(FString::Printf(TEXT("!  %s  !"), *G->Warning), Mid, 296, 36, Gold, .5f);
 
@@ -1227,6 +1367,7 @@ void AStormHUD::DrawHUD()
 		DrawRect(bMet && X.Kind < EGoal::Cargo ? Gold : FLinearColor(1.f, .85f, .68f, .22f), 60 * U, (829 + i * 30) * U, 12 * U, 12 * U);
 		Text(X.Say() + (bCounts ? FString::Printf(TEXT("   %.0f"), G->GoalNow(X)) : FString()) + (bPaid ? TEXT("   paid") : TEXT("")), 82, 820 + i * 30, 21, C);
 	}
+	if (G->PageNow != INDEX_NONE && G->State == ERunState::Riding) DrawPage(G);
 	if (G->GoalAge < 2.8f && G->State == ERunState::Riding)
 	{
 		FLinearColor C(.35f, .95f, .50f, FMath::Clamp((2.8f - G->GoalAge) * 2.f, 0.f, 1.f));

@@ -118,14 +118,24 @@ def sheet(n=4096):
         if nn: q = picture(nn[0], (m, m))[..., :3].copy(); q[..., 1] = 1 - q[..., 1]; N[y0:y0 + m, x0:x0 + m, :3] = q
     keep("T_Outfit_D", D); keep("T_Outfit_N", N)
 
+def pores(n=512, m=15):
+    """The skin's own grain, a patch 1.4 cm across that repeats: little plates between fine furrows, a pore where furrows meet."""
+    g = np.random.default_rng(5); Y, X = (np.mgrid[0:n, 0:n] + .5) / n * m; d = np.full((3, n, n), 9.)
+    for j in range(m):
+        for i in range(m):
+            q = g.uniform(-.42, .42, 2); dx, dy = (X - i - .5 - q[0] + m / 2) % m - m / 2, (Y - j - .5 - q[1] + m / 2) % m - m / 2; e = np.sqrt(dx**2 * 1.25 + dy**2 * .8 + .3 * dx * dy); d = np.sort(np.concatenate([d, e[None]]), 0)[:3]
+    furrow = np.exp(-((d[1] - d[0]) / .10)**2); pit = np.exp(-((d[2] - d[0]) / .16)**2); h = -.45 * furrow - 1.3 * pit * (g.random((8, 8))[(Y / m * 8).astype(int), (X / m * 8).astype(int)] > .35) + .10 * (blur(g.standard_normal((n, n)), 2) * 7); h = blur(h, 1.1)
+    px, py = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 3.4, (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 3.4; q = 1 / np.sqrt(1 + px * px + py * py); keep("T_Pores_N", np.dstack([-px * q * .5 + .5, py * q * .5 + .5, q * .5 + .5, np.ones((n, n))]))
+
 def arms(n=1024):
     """Bare arms: the same photograph as the hands, evened out the same way."""
     global ARM_UV
     B = shape(mid("caucasian", "male", .2)); J = {k: B[v].mean(0) for k, v in JOINTS.items()}; e = J["l-shoulder"]; F = [u for f, u in BODY if all(B[i][0] > e[0] + .6 and B[i][1] < 6 and B[i][1] > J["l-hand"][1] - .4 for i in f) or all(-B[i][0] > e[0] + .6 and B[i][1] < 6 and B[i][1] > J["l-hand"][1] - .4 for i in f)]
     uv = BT[np.array(sorted({i for u in F for i in u}))]; lo, hi = uv.min(0) - .004, uv.max(0) + .004; print("ARM uv", lo, hi); ARM_UV = lambda q: (np.array(q) - lo) / (hi - lo)
     full = picture(glob.glob(MH + "/pack/skins/middleage_caucasian_male/*_diffuse*.png")[0]); H = full.shape[0]; g = (np.arange(n) + .5) / n
-    ph = lin(full[np.clip(((lo[1] + g * (hi - lo)[1]) * H).astype(int), 0, H - 1)][:, np.clip(((lo[0] + g * (hi - lo)[0]) * H).astype(int), 0, H - 1), :3]); z = np.random.default_rng(5).standard_normal((512, 512)); pit = blur(z, 1.3) - blur(z, 3.2); pit = -np.clip(pit / pit.std() - .4, 0, 2.2) + .35 * (blur(z, 4) - blur(z, 9)) / blur(z, 4).std(); px, py = np.roll(pit, -1, 1) - np.roll(pit, 1, 1), np.roll(pit, -1, 0) - np.roll(pit, 1, 0); q = 1 / np.sqrt(1 + .16 * (px * px + py * py))
-    keep("T_Pores_N", np.dstack([-px * .4 * q * .5 + .5, py * .4 * q * .5 + .5, q * .5 + .5, np.ones((512, 512))])); keep("T_Skin_Arm_D", np.dstack([ph / ARM[0] * .5, np.full((n, n), .55)]))
+    ph = lin(full[np.clip(((lo[1] + g * (hi - lo)[1]) * H).astype(int), 0, H - 1)][:, np.clip(((lo[0] + g * (hi - lo)[0]) * H).astype(int), 0, H - 1), :3]);
+    pores()
+    keep("T_Skin_Arm_D", np.dstack([ph / ARM[0] * .5, np.full((n, n), .55)]))
     l = ph.mean(-1); bump = np.clip(blur(l, .7) - blur(l, 4), -.05, .05) * 3; dx, dy = np.gradient(bump, axis=1), np.gradient(bump, axis=0); nz = 1 / np.sqrt(1 + dx * dx + dy * dy); keep("T_Skin_Arm_N", np.dstack([-dx * nz * .5 + .5, dy * nz * .5 + .5, nz * .5 + .5, np.ones((n, n))]))
 
 # ---------------------------------------------------------------- putting a person together
@@ -194,6 +204,7 @@ WEAR = {  # upper garment, trousers, shoes, skirt (hem, flare, seed)
     "JacketA": ("male_casualsuit05", "male_casualsuit01", "shoes05", None), "JacketB": ("male_casualsuit05", "male_casualsuit01", "shoes05", None),
     "PorterA": ("male_worksuit01", None, "shoes05", None), "PorterB": ("male_casualsuit01", "", "shoes05", None),
     "RobeA": ("male_casualsuit01", "none", "shoes04", (17., 36., 3)), "RobeB": ("male_casualsuit01", "", "shoes04", (40., 31., 8))}
+WEAR.update(Nell=WEAR["PorterB"], Tomas=WEAR["PorterA"], Kestrel=WEAR["JacketB"], Eli=WEAR["JacketA"])
 def person(kind, body):
     """The head pieces are waiting in parts, measured from the neck. Adds the rest and sends it all off as one model."""
     global parts
@@ -248,7 +259,7 @@ def person(kind, body):
             path.append(Vector((back + 4, 12.5 * s, 104)))
             bind_flat(loft([[p + Vector((0, y, 0)) + n * e for y, e in ((-1.7, -.2), (-1.6, .35), (1.6, .35), (1.7, -.2))] for p, n in zip(path, [((Vector((p.x + 2, 0, p.z - 124)).normalized()) if (p.x or p.z) else Vector((1, 0, 0))) for p in path])], "Leather", cap=False, angle=50), C, 3)
     # skin that shows between sleeve and glove line, and the hands
-    if kind == "PorterA":
+    if kind in ("PorterA", "Tomas"):
         F = [(f, u) for f, u in BODY if not all(i in hide for i in f) and all(sv[i][2] < 140 and sw[i][3] + sw[i][4] + sw[i][5] + sw[i][6] > .5 and sv[i][2] > WRIST - .5 for i in f)]
         used = sorted({i for f, _ in F for i in f}); o = mesh(sv, [f for f, _ in F], [[ARM_UV(BT[i]) for i in u] for _, u in F], "Skin_Arm"); bind(o, sw[used], 2); flip_out(o); d = o.modifiers.new("d", "DECIMATE"); d.ratio = .45
     for s, n, b in ((-1, "SM_HandL", "foreL"), (1, "SM_HandR", "foreR")):
@@ -272,7 +283,7 @@ def person(kind, body):
             if own and z > 150: continue
             a = float(np.clip(x + 24, 0, len(xs) - 1.01)); b = float(np.clip(y + 34, 0, len(ys) - 1.01)); i, j = int(a), int(b); a -= i; b -= j
             d = (H[i, j] * (1 - a) + H[i + 1, j] * a) * (1 - b) + (H[i, j + 1] * (1 - a) + H[i + 1, j + 1] * a) * b; v.co.z -= .01 * d * float(np.clip((z - 112) / 22, 0, 1))
-    parts = head + parts; ship("SM_Person" + kind, far=2900, drop=("Lash", "shell1", "shell2", "shell3")); print("BUILT", kind, "shoulder", round(body.sy, 1))
+    parts = head + parts; ship("SM_Person" + kind, far=0 if kind in HERO else 2900, drop=("Lash", "Strand", "shell1", "shell2", "shell3")); print("BUILT", kind, "shoulder", round(body.sy, 1))
 # ---------------------------------------------------------------- the rider, sat on each bike
 SEATS = {  # hip, how far the hips and the chest lean, wrist, ankle and which way knee and elbow point; from the rider's own pivot
     "SM_RiderBody": dict(hip=(-3, 0, 3), hips=4, chest=13, wrist=(47, 34, 26), ankle=(20, 21, -48), knee=(1, .5, .7), elbow=(-.35, .8, -.6), foot=8),
@@ -307,8 +318,16 @@ def flip_out(o):
 def bake_bones(o):
     """Bones and weights into spare UV channels: (first, second), (third, colour region), (weight of first, of second)."""
     me = o.data; names = [g.name for g in o.vertex_groups]; reg = me.uv_layers.get("R"); r = [d.uv[0] for d in reg.data]; me.uv_layers.remove(reg); B = []
+    face = [[tuple(d.uv) for d in me.uv_layers["F%d" % k].data] if "F%d" % k in me.uv_layers else None for k in range(4)]
+    for k in range(4):
+        if "F%d" % k in me.uv_layers: me.uv_layers.remove(me.uv_layers["F%d" % k])
     for v in me.vertices:
         w = sorted(((g.weight, BONES.index(names[g.group])) for g in v.groups if names[g.group] in BONES), reverse=True)[:3] or [(1, 1)]; t = sum(q for q, _ in w); w = [(q / t, b) for q, b in w] + [(0, 0)] * (3 - len(w)); B.append(w)
     L = [me.uv_layers.new(name="B%d" % k) for k in range(3)]; L = [me.uv_layers["B%d" % k].data for k in range(3)]
     for l in me.loops:
         (w0, b0), (w1, b1), (_, b2) = B[l.vertex_index]; L[0][l.index].uv = (b0, 1 - b1); L[1][l.index].uv = (b2, 1 - round(r[l.index])); L[2][l.index].uv = (w0, 1 - w1)  # the importer turns V over
+    if any(face) and not o.name.endswith(("Far", "Tiny")):  # how the face moves, in the last four channels
+        for k in range(4): me.uv_layers.new(name="F%d" % k)
+        for k in range(4):
+            d = me.uv_layers["F%d" % k].data
+            for i, q in enumerate(face[k]): d[i].uv = (q[0], 1 - q[1])

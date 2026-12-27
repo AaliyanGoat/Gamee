@@ -549,11 +549,11 @@ void AStormGameMode::AutoFree(float Dt)
 	const bool bTight = FMath::Abs(Lat - GoalLat) > 200.f && Left < 900.f;
 	if (bTight) Target = FMath::Min(Target, 480.f);
 	// Nose against a wall: back out on the opposite lock.
-	TourStuck = FMath::Abs(Speed) < 70.f && Target > 120.f ? TourStuck + Dt : 0.f;
+	TourStuck = FMath::Abs(Speed) < 70.f && Target > 120.f && TourBack <= 0.f ? TourStuck + Dt : 0.f;
 	if (TourStuck > 0.9f) { TourBack = 1.5f; TourStuck = 0.f; }
 	TourBack = FMath::Max(0.f, TourBack - Dt);
 	// Still turning hard after a while: it is going round in circles.
-	TourSpin = FMath::Abs(Angle) > 0.8f ? TourSpin + Dt : 0.f;
+	TourSpin = FMath::Abs(Angle) > 0.8f && TourBack <= 0.f ? TourSpin + Dt : 0.f;
 	if (TourSpin > 3.5f) { TourBack = 1.8f; TourSpin = 0.f; }
 	if (TourBack > 0.f) { Bike->SetControls(0.f, 1.f, (Angle > 0.f) == (Speed > 0.f) ? 1.f : -1.f, false); return; }
 	Bike->SetControls(Speed < Target ? 1.f : 0.f, Speed > Target + 150.f ? 1.f : 0.f, Angle * 3.f - Yaw * 0.8f, false);

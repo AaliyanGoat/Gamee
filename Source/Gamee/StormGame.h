@@ -12,7 +12,7 @@ struct FHop;
 struct FErrand;
 
 enum class ERunState : uint8 { Ready, Riding, Won, Lost };
-enum class EScreen : uint8 { None, Title, Garage, Deliveries, Settings, Pause, Result };
+enum class EScreen : uint8 { None, Title, Garage, Deliveries, Settings, Pause, Result, Notebook };
 enum class EMenuKey : uint8 { Up, Down, Left, Right, Accept, Back };
 
 /** Rules of the run: storm clock, cargo, score, resets, winning and losing. */
@@ -133,6 +133,17 @@ public:
 	bool bScene = false, bEnding = false, bFirstWin = false;
 	int32 Scene = 0, SceneLine = 0;
 	float SceneClock = 0.f;
+	/** Lines shown so far in this scene, and which of two answers is under the cursor. */
+	int32 SceneShown = 0, AskAt = 0;
+	/** The film running is the one about the night the light went out. */
+	bool bNightFilm = false;
+	int32 Chose(int32 Which) const { return Save->Choices >> (Which * 2) & 3; }
+	bool Holds(int32 If) const;
+	/** The page of Eli's notebook being read on the road, or -1. */
+	int32 PageNow = -1;
+	float PageClock = 0.f;
+	float PageLong() const;
+	static const TCHAR* PageLine(int32 Page, int32 Line);
 	int32 Wins() const;
 	int32 StreetsAwake() const;
 	FString WokeUp() const;
@@ -232,6 +243,9 @@ private:
 	void UpdateBike(float Dt);
 	/** Air tricks: seconds in the air, points not yet landed, and what was done. */
 	bool bWantTrick = false, bWantFlip = false, bTrickWas = false, bTrickFull = false;
+	/** How long ago the trick key went down, how long since the last slide, and whose turn it is to be looked at. */
+	float TrickAsked = 9.f, DriftRest = 0.f;
+	int32 StuntTurn = 0;
 	float WantSide = 0.f, AirClock = 0.f, NextStrike = 0.f, LastS = 0.f;
 	int32 TrickPoints = 0, TrickCount = 0;
 	FString TrickName;
@@ -240,6 +254,7 @@ private:
 	/** Called on landing. True if the landing was spoiled by a trick half done. */
 	bool LandTrick(float Air);
 	void UpdateDangers(float Dt);
+	FVector WedgedAt = FVector::ZeroVector;
 	float HookedTime = 0.f, LastHook = -99.f, DriftTime = 0.f, Slipstream = 0.f;
 	void UpdateRiding(float Dt);
 
@@ -257,10 +272,16 @@ private:
 	void CutTo(int32 Shot);
 	void UpdateIntro(float Real);
 	void EndIntro();
-	/** Where Nell, Tomas and Kestrel are in the crowd during a scene. */
-	int32 OnSet[3] = { -1, -1, -1 };
+	/** Where Nell, Tomas, Kestrel and Eli are in the crowd during a scene. */
+	int32 OnSet[5] = { -1, -1, -1, -1, -1 };
+	UPROPERTY() TObjectPtr<class UAudioComponent> SceneMusic;
+	UPROPERTY() TObjectPtr<class UAudioComponent> PageMusic;
+	void UpdatePage(float Dt);
+	void ClosePage();
+	void HearAgain();
+	void Choose(int32 Which, int32 Pick);
 	int32 ScenePic = -1, SceneStep = 0;
-	bool bScenes = false, bNextIsEnding = false;
+	bool bScenes = false, bNextIsEnding = false, bNextIsNight = false;
 	void WakeStreets();
 	bool TryScene(int32 Which);
 	void StartScene(int32 Which);
@@ -268,11 +289,11 @@ private:
 	void EndScene();
 	void UpdateScene(float Real);
 	void Film(const FVector& From, const FVector& To, float Wide, float Sharp);
-	void RollEnding();
-	void StartEnding();
-	void EndEnding();
-	void CutEnding(int32 Shot);
-	void UpdateEnding(float Real);
+	void RollFilm(bool bNight);
+	void StartFilm(bool bNight);
+	void EndFilm();
+	void CutFilm(int32 Shot);
+	void UpdateFilm(float Real);
 	void TestScenes();
 	FString SaveSlot;
 	void Open(EScreen To, int32 At = 0);
@@ -325,6 +346,7 @@ private:
 	int32 Recoveries = 0, ShotIndex = 0, Jumps = 0;
 	void Autopilot(float Dt);
 	void AutoReport(float Dt);
+	void Bench(float Dt);
 };
 
 UCLASS()
@@ -340,6 +362,7 @@ private:
 	void DrawIntro(AStormGameMode* G);
 	void DrawScene(AStormGameMode* G);
 	void DrawEnding(AStormGameMode* G);
+	void DrawPage(AStormGameMode* G);
 	void Star(float X, float Y, float R, bool bWon);
 	void Text(const FString& T, float X, float Y, float Size, FLinearColor C, float AlignX = 0.f);
 	float U = 1.f;

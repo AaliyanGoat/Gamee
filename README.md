@@ -7,7 +7,8 @@ A third-person motorcycle delivery game made in Unreal Engine 5.8. Carry fragile
 - Street races against three rivals, with a countdown, a place on the road and prize money. One is only run after dark.
 - Day and night in free ride: the sun crosses the sky, sets, and the lamps and windows come on. The game remembers what time it was.
 - Storms in free ride: every few minutes the siren goes and one rolls in from the harbour. Race to a light tower and light it to turn the storm away, wait under a roof, or stay out among the lightning. Lighting all four towers pays a big bonus.
-- A story: Nell at the depot, Tomas who keeps the beacon, and Kestrel, the fastest courier in the city. Short scenes with subtitles play in the street before and after each delivery, and there is a film at the end. Every scene can be skipped.
+- A story about a lost courier. The sidecar belonged to Eli, the son of Nell at the depot, who took a boat out on the night the beacon failed. Tomas keeps the light, and Kestrel knows more about that night than she says. Short subtitled scenes play before and after each delivery, two films tell what happened, and three times you choose what to say. Every scene can be skipped.
+- Eli's notebook: one page turns up on each delivery, and can be read again from the title screen.
 - A city that wakes up: each delivery brings one street of free ride back to life, with more lamps, lit windows and people, and new races open as you win.
 - An opening film, played live in the city, with its own music. Any key skips it.
 - Music that follows the ride: calm while you roam, driving on a job, and darker as the storm closes in. It has its own volume in the settings.
@@ -19,7 +20,8 @@ A third-person motorcycle delivery game made in Unreal Engine 5.8. Carry fragile
 - A 1930s delivery car: heavier and steadier, it shrugs off knocks and wind and pays 30% more for the bigger load, but it is wide, turns slowly, does no tricks and cannot duck under a beam. Town cars like it share the streets with the trucks.
 - A garage: deliveries pay coins for engine, tyre, padding and tank upgrades, paint and helmets.
 - Wind everywhere outdoors, rain in some districts and heavy snow in others. Rain and snow cut your grip, and gusts push you sideways.
-- A boost, charged by near misses, jumps, drifts and riding in the slipstream of trucks. Spend it on speed or on slowing time.
+- A boost, charged by near misses, jumps, drifts and riding in the slipstream of trucks, where there is no wind to push against and the bike runs faster. Spend it on speed or on slowing time.
+- Tyres that share their grip between pulling, stopping and turning. The bike runs a little wide when pushed too hard, turns in tighter on the brakes, and hangs in a slide when the back wheel is locked. Puddles are slippery just where they are drawn, passing trucks push and pull, and each of the five machines lands in its own way.
 - Air tricks off the ramps: superman, whip and backflip. Finish the trick before you land, or it hurts.
 - A perfect start if you set off with the needle in the gold, low beams to duck under, and lightning that marks the road before it strikes.
 - Raiders on six of the deliveries, who come up alongside and swing at you. Steer into them to knock them down, brake to let them miss, or lead them into something solid.
@@ -51,6 +53,7 @@ A third-person motorcycle delivery game made in Unreal Engine 5.8. Carry fragile
 | M | In free ride, the city map |
 | R | Reset |
 | Space or Esc | In a story scene: next line, skip the scene |
+| Left and Right, or 1 and 2 | In a story scene: choose what to say |
 | P or Esc | Pause |
 
 ## Opening the project
@@ -73,5 +76,8 @@ In Unreal choose **Platforms > Windows > Package Project**, or run `RunUAT.bat B
 - `Tools/make_car.py`: models the delivery car and the town car the same way.
 - `Tools/make_green.py`: grows the street trees, ivy and window boxes.
 - `Tools/make_music.py`: writes all the music and the siren from scratch, note by note. `Tools/make_icon.py` draws the icon.
+- `Tools/make_engines.py`: writes the engine sounds, a low and a high loop for each kind of motor, which the game blends as the revs climb.
+- `Tools/make_story.py`: writes the music of the story scenes and both films. `Tools/make_boat.py` models the boats and the lantern.
 - `Content/StormRun`: the imported results. Change the scripts rather than these files, or the next import will overwrite your edits.
-- `Tools/make_heads.py` and `Tools/people_body.py`: build the people and the rider from the [MakeHuman](https://static.makehumancommunity.org/) base body, skins and clothes, which are released under CC0. The top of the script says which files it needs. They are not included here; the finished people are.
+- `Tools/make_surfaces.py`: turns scanned brick, plaster, cobbles, paving, concrete, wood, cloth and metal from [ambientCG](https://ambientcg.com/), released under CC0, into the city's surfaces. The scans are not included here; the finished textures are.
+- `Tools/make_heads.py` and `Tools/people_body.py`: build the people and the rider from the [MakeHuman](https://static.makehumancommunity.org/) base body, skins and clothes, which are released under CC0. The top of the script says which files it needs. They are not included here; the finished people are. Nell, Tomas, Kestrel and Eli have a head each; blinks, talking, smiles and sad looks are stored in the models and moved in the shader.

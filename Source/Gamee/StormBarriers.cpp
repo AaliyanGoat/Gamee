@@ -531,6 +531,7 @@ float AStormWorld::CrossLat(const FHazard& Z, int32 k, float T) const
 
 void AStormWorld::UpdateHazards(float Dt, float BikeS, float BikeLat, float BikeSpeed, float TopSpeed)
 {
+	STORM_COST("UpdateHazards");
 	HazardClock += Dt;
 	Noise.Reset();
 	for (FHazard& Z : Hazards)
@@ -657,6 +658,7 @@ void AStormWorld::Free(UBoxComponent* Box, float Kg, FVector Velocity)
 /** Crates, barrels and trestles are scenery until the bike is about to touch them; then they become real, heavy objects. */
 void AStormWorld::UpdateLoose(float BikeS, float BikeLat, float BikeSpeed)
 {
+	STORM_COST("UpdateLoose");
 	const FVector Bike = [&] { FVector P, T, R; Sample(BikeS, P, T, R); return P + R * BikeLat; }();
 	const float Reach = 230.f + FMath::Abs(BikeSpeed) * 0.05f;
 	for (FLoose& X : Loose)
@@ -711,6 +713,21 @@ void AStormWorld::Crash(FVector At, FVector Along, float Hard)
 	if (Hard > .3f) for (int32 i = 0; i < 4; ++i) Emit(Puff, At, FMath::VRand() * 90.f + FVector(0, 0, 80.f), 1.1f, 80.f, FLinearColor(.30f, .25f, .20f));
 }
 
+void AStormWorld::Splash(FVector At, FVector Vel, float Deep)
+{
+	Emit(Puff, At, Vel + FVector(FMath::FRandRange(-90.f, 90.f), FMath::FRandRange(-90.f, 90.f), 150.f + 130.f * Deep), 0.55f, 42.f, FLinearColor(.40f, .43f, .46f));
+}
+
+float AStormWorld::PuddleAt(const FVector& At, float S) const
+{
+	const float Wet = WeatherAt(S, EWeather::Rain) * (1.f - WeatherAt(S, EWeather::Snow));
+	if (Wet < 0.05f) return 0.f;
+	const float X = At.X * 0.01f, Y = At.Y * 0.01f;
+	const float A = FMath::Sin(X * .61f + FMath::Sin(Y * .37f) * 1.9f) * FMath::Sin(Y * .53f + FMath::Sin(X * .29f) * 2.3f) * .5f + .5f;
+	const float B = FMath::Sin(X * 2.3f + A * 4.f) * FMath::Sin(Y * 1.9f - A * 3.f) * .5f + .5f;
+	return Wet * FMath::SmoothStep(.52f, .70f, A * .7f + B * .3f);
+}
+
 void AStormWorld::Smoke(FVector At, FVector Vel, float Soot)
 {
 	Emit(Puff, At, Vel + WindDir() * 80.f + FVector(0, 0, 130.f), 1.5f, 60.f, FMath::Lerp(FLinearColor(.20f, .195f, .19f), FLinearColor(.035f, .032f, .03f), Soot));
@@ -718,6 +735,7 @@ void AStormWorld::Smoke(FVector At, FVector Vel, float Soot)
 
 void AStormWorld::UpdateBits(float Dt, float BikeS)
 {
+	STORM_COST("UpdateBits");
 	FVector Road, T, R;
 	Sample(BikeS, Road, T, R);
 	for (int32 k = 0; k < 3; ++k)

@@ -74,6 +74,7 @@ void AStormGameMode::DropRaider(FRaider& X, const FString& Name, int32 Points)
 
 void AStormGameMode::UpdateRaiders(float Dt)
 {
+	STORM_COST("UpdateRaiders");
 	const TArray<FRaid>& Raids = World->Job().Raids;
 	const bool bFree = Raiders[0].State == FRaider::Gone && Raiders[1].State == FRaider::Gone;
 	if (Raids.IsValidIndex(NextRaid) && S > Raids[NextRaid].At * World->BeaconS() && bFree && Grace <= 0.f && WreckTime <= 0.f && Bike->ForwardCms() > 1200.f && RoadOpen(S, S + (S > (Raids[NextRaid].At + 0.12f) * World->BeaconS() ? 12000.f : 20000.f)))
@@ -218,6 +219,7 @@ int32 AStormGameMode::RoadMark() const { return World->Job().Seed * 100000 + FMa
 
 void AStormGameMode::UpdateGhost()
 {
+	STORM_COST("UpdateGhost");
 	FVector P, T, R;
 	World->Sample(S, P, T, R);
 	const float Over = Bike->GetActorLocation().Z - P.Z;
@@ -262,6 +264,7 @@ void AStormGameMode::KeepGhost()
 
 void AStormGameMode::UpdateHints(float Dt)
 {
+	STORM_COST("UpdateHints");
 	enum { Raid, Bolt, Air, Slow, Honk, Fast, Slide };
 	HintLeft = FMath::Max(0.f, HintLeft - Dt);
 	HintWait -= Dt;
